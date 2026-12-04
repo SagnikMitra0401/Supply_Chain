@@ -1,0 +1,30 @@
+{
+  "name": "supply-chain-api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Control tower API: Express service with a separate worker entry point added in Phase 2.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/api.js",
+    "dev": "node --env-file-if-exists=.env --watch src/api.js",
+    "seed": "node --env-file-if-exists=.env scripts/seed-dev.js",
+    "test": "node --test",
+    "lint": "eslint .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "argon2": "^0.45.2",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "mongodb": "^7.9.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2"
+  }
+}

@@ -1,0 +1,147 @@
+# Architecture
+
+## 1. Architectural style
+
+Use a **modular monolith** for the first release:
+- One Node.js codebase.
+- Express API entry point.
+- Socket.IO real-time gateway.
+- Separately runnable worker entry point.
+- Shared domain modules and contracts.
+- MongoDB as system of record.
+- Redis/BullMQ for asynchronous work and coordination.
+
+This keeps deployment and debugging approachable while preserving clear module boundaries. Extract services only when independent scaling, security isolation or team ownership justifies it.
+
+## 2. Logical components
+
+### Frontend
+React + Vite application deployed on Vercel.
+- Map workspace and map interaction state.
+- Shipment/exception panels and timelines.
+- Charts and filters.
+- Authentication/session handling.
+- Socket.IO client and reconnect/cursor recovery.
+- No database credentials or privileged provider secrets.
+
+### API and real-time backend
+Node.js + Express + Socket.IO on Render.
+- Authentication and authorization.
+- Request validation.
+- Shipment commands and query endpoints.
+- Carrier and hub management.
+- Map/geospatial query endpoints.
+- WebSocket authentication, subscriptions and event delivery.
+- Health/readiness endpoints.
+- Outbox relay or coordination with worker.
+
+### Worker
+Node.js process using BullMQ.
+- Event normalization and domain processing.
+- Outbox dispatch.
+- Analytics materialization.
+- Integration polling/webhook follow-up.
+- Retry and dead-letter handling.
+- Simulation event generation (simulation namespace only).
+
+For a free-tier demonstration where a separate Render background worker is unavailable or uneconomic, run a worker process in a clearly separated process mode on an eligible service or use a local worker. Do not pretend a sleeping single web service is continuously processing jobs. Verify current Render plan support before deployment.
+
+### Persistence
+- MongoDB Atlas: organizations, users, shipments, tracking events, outbox, carriers, hubs, audit records, scenario metadata and aggregate snapshots.
+- Redis: BullMQ queue state, short-lived cache, rate-limit counters and Socket.IO adapter if/when multiple backend instances are deployed.
+- Redis is not the authoritative event store.
+- Do not add PostgreSQL in the MVP. Revisit only for a concrete relational workload.
+
+### External providers
+- Carrier API adapter(s).
+- GPS/telematics adapter(s).
+- Geocoding adapter.
+- Routing/directions adapter.
+- Map tile provider.
+All provider-specific code is isolated behind interfaces so providers can be replaced.
+
+## 3. Main data flow
+
+1. A carrier webhook, GPS connector, operator command or simulator submits an observation.
+2. API authenticates source, validates payload, resolves organization and normalizes the event envelope.
+3. In one MongoDB transaction, persist the immutable tracking event and an outbox record (where transaction support/configuration is available).
+4. An outbox relay claims pending records and enqueues BullMQ jobs using deterministic job IDs.
+5. Worker processes event idempotently, applies domain transition rules and updates the shipment snapshot.
+6. Worker marks the outbox/job state and records processing outcome.
+7. An authorized real-time publisher emits a minimal update to relevant Socket.IO rooms.
+8. Client updates marker, route, timeline and affected chart state or invalidates the relevant query.
+9. On reconnect, client requests events after its last acknowledged event cursor.
+
+If MongoDB transaction support is unavailable in a chosen environment, do not silently fall back to a non-atomic dual write. Use a documented alternative and add reconciliation tests.
+
+## 4. Consistency model
+
+- Tracking event history is append-only in normal operation.
+- Shipment document is a materialized current-state snapshot.
+- Event occurrence time and ingestion time are distinct.
+- Out-of-order events remain in history; domain rules decide whether they alter current state.
+- Duplicate event IDs are idempotently ignored or return the original result.
+- Snapshot can be rebuilt from accepted event history using a replay/rebuild tool.
+- Client delivery is eventually consistent; client must tolerate duplicate updates and recover gaps by cursor.
+
+## 5. Deployment topology
+
+- Vercel: React static/frontend deployment.
+- Render: Node API + Socket.IO service.
+- Render worker: background worker where supported by selected plan; otherwise an explicitly documented demo arrangement.
+- MongoDB Atlas: primary database.
+- Redis provider: BullMQ and optional Socket.IO adapter.
+- Local development: frontend, API, worker, MongoDB Atlas development database or local MongoDB, and Redis.
+
+Do not store uploads or persistent state on Render's ephemeral local filesystem.
+
+## 6. Scaling path
+
+MVP:
+- One API instance.
+- One worker process.
+- One MongoDB cluster.
+- One Redis instance.
+- One frontend deployment.
+
+Growth:
+- Multiple API/WebSocket instances.
+- Redis Socket.IO adapter and appropriate load-balancer/session-affinity configuration for selected transport.
+- Multiple workers with queue concurrency limits.
+- MongoDB indexes and workload profiling.
+- Separate analytics read model if needed.
+- Provider-specific ingestion isolation.
+- Dedicated observability and alerting.
+
+High availability:
+- Paid multi-instance hosting and managed HA services.
+- Tested backups and restore procedures.
+- Defined RPO/RTO.
+- Multi-zone/region strategy where required.
+- Load and failover tests.
+- Incident response ownership.
+
+## 7. Failure boundaries
+
+| Failure | Expected behaviour |
+|---|---|
+| Browser disconnect | Reconnect; fetch missed events by cursor |
+| API restart | Reconnect clients; durable events remain in MongoDB |
+| Worker crash | Pending jobs/outbox records remain retryable |
+| Redis unavailable | Do not acknowledge durable event as fully processed; apply backpressure/retry from outbox |
+| MongoDB unavailable | Reject or defer durable writes; never claim event accepted |
+| Carrier API unavailable | Retry with backoff; mark integration degraded |
+| Map provider unavailable | Preserve operational list/timeline; show map degraded state |
+| Analytics worker unavailable | Core shipment ingestion continues; analytics show stale timestamp |
+| Duplicate webhook | Idempotency prevents duplicate logical processing |
+
+## 8. Architecture quality attributes
+
+Prioritize:
+1. Correctness and auditability of event history.
+2. Tenant isolation and security.
+3. Recoverability after transient failures.
+4. Clear map-first operator experience.
+5. Observability.
+6. Simplicity and maintainability.
+7. Performance based on measured workloads.

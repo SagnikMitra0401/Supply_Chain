@@ -1,0 +1,78 @@
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error'];
+const NODE_ENVS = ['development', 'test', 'production'];
+const DEFAULT_PORT = 4000;
+const DEFAULT_LOG_LEVEL = 'info';
+const DEFAULT_NODE_ENV = 'development';
+
+export function loadEnv(source = process.env) {
+  const errors = [];
+
+  const nodeEnv = (source.NODE_ENV ?? DEFAULT_NODE_ENV).trim().toLowerCase();
+  if (!NODE_ENVS.includes(nodeEnv)) {
+    errors.push(`NODE_ENV must be one of ${NODE_ENVS.join(', ')}.`);
+  }
+
+  const port = readPort(source.PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    errors.push('PORT must be an integer between 1 and 65535.');
+  }
+
+  const mongodbUri = readRequired(source, 'MONGODB_URI', errors);
+  if (mongodbUri !== null && !isMongoUri(mongodbUri)) {
+    errors.push('MONGODB_URI must start with mongodb:// or mongodb+srv://.');
+  } else if (mongodbUri !== null && hasPlaceholder(mongodbUri)) {
+    errors.push(
+      'MONGODB_URI still contains a placeholder; set the real value in backend/.env and keep it out of source control.',
+    );
+  }
+
+  const clientOrigin = readRequired(source, 'CLIENT_ORIGIN', errors);
+  if (clientOrigin !== null && !isBareOrigin(clientOrigin)) {
+    errors.push('CLIENT_ORIGIN must be a bare origin such as http://localhost:5173.');
+  }
+
+  const logLevel = (source.LOG_LEVEL ?? DEFAULT_LOG_LEVEL).trim().toLowerCase();
+  if (!LOG_LEVELS.includes(logLevel)) {
+    errors.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}.`);
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return { ok: true, config: { nodeEnv, port, mongodbUri, clientOrigin, logLevel } };
+}
+
+export function describeEnvErrors(errors) {
+  return `Invalid configuration:\n${errors.map((message) => `- ${message}`).join('\n')}`;
+}
+
+function readPort(value) {
+  if (value === undefined || String(value).trim() === '') return DEFAULT_PORT;
+  return Number(String(value).trim());
+}
+
+function readRequired(source, name, errors) {
+  const value = source[name];
+  if (typeof value !== 'string' || value.trim() === '') {
+    errors.push(`${name} is required.`);
+    return null;
+  }
+  return value.trim();
+}
+
+function isMongoUri(value) {
+  return value.startsWith('mongodb://') || value.startsWith('mongodb+srv://');
+}
+
+function hasPlaceholder(value) {
+  return /<[^<>\s]+>/.test(value);
+}
+
+function isBareOrigin(value) {
+  try {
+    return new URL(value).origin === value;
+  } catch {
+    return false;
+  }
+}

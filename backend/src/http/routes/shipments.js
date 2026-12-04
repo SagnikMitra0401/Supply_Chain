@@ -1,0 +1,159 @@
+import { Router } from 'express';
+import { createAuthStore } from '../../auth/store.js';
+import { createSessionMiddleware } from '../../auth/middleware.js';
+import { requireCsrf } from '../../auth/csrf.js';
+import { HttpError } from '../../auth/httpError.js';
+import { PERMISSIONS } from '../../auth/permissions.js';
+import { canTransition, parseStatusChange } from '../../domain/shipmentLifecycle.js';
+import { parseShipmentFilters } from '../../domain/shipmentFilters.js';
+import { parseOptionalText, parseRequiredId } from '../../domain/validation.js';
+import { createShipmentStore } from '../../store/shipments.js';
+import { activeOrganizationId } from '../activeOrganization.js';
+import { toAuditLogResource } from '../resources/auditLogs.js';
+import { toShipmentResource } from '../resources/shipments.js';
+import { toTrackingEventResource } from '../resources/trackingEvents.js';
+
+const LIST_LIMIT = 50;
+
+export function createShipmentsRouter({ config, db }) {
+  const authStore = createAuthStore(db);
+  const shipments = createShipmentStore(db);
+  const { loadSession, requirePermission } = createSessionMiddleware({
+    store: authStore,
+    config,
+  });
+  const router = Router();
+
+  router.use(loadSession);
+
+  router.get('/', requirePermission(PERMISSIONS.SHIPMENT_READ), async (req, res) => {
+    const organizationId = activeOrganizationId(req);
+    const filters = parseShipmentFilters(req.query);
+    const rows = await shipments.list({ organizationId, filters, limit: LIST_LIMIT });
+    res.json({ shipments: rows.map(toShipmentResource) });
+  });
+
+  router.post(
+    '/',
+    requirePermission(PERMISSIONS.SHIPMENT_CREATE),
+    requireCsrf(config),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const shipment = await shipments.create({
+        organizationId,
+        input: req.body,
+        actorId: req.auth.user._id,
+        correlationId: req.requestId,
+      });
+      const resource = toShipmentResource(shipment);
+
+      res.status(201).location(`/api/v1/shipments/${resource.id}`).json(resource);
+    },
+  );
+
+  router.get(
+    '/:shipmentId/events',
+    requirePermission(PERMISSIONS.SHIPMENT_READ),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+      const events = await shipments.listEvents({ organizationId, shipmentId: shipment._id });
+
+      res.json({ events: events.map(toTrackingEventResource) });
+    },
+  );
+
+  router.get('/:shipmentId/audit', requirePermission(PERMISSIONS.AUDIT_READ), async (req, res) => {
+    const organizationId = activeOrganizationId(req);
+    const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+    const entries = await shipments.listAuditLogs({
+      organizationId,
+      shipmentId: shipment._id,
+    });
+
+    res.json({ entries: entries.map(toAuditLogResource) });
+  });
+
+  router.post(
+    '/:shipmentId/status',
+    requirePermission(PERMISSIONS.SHIPMENT_UPDATE),
+    requireCsrf(config),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+      const change = parseStatusChange(req.body);
+
+      if (!canTransition(shipment.status, change.status)) {
+        throw new HttpError(
+          409,
+          'INVALID_TRANSITION',
+          `A shipment cannot move from ${shipment.status} to ${change.status}.`,
+        );
+      }
+
+      const updated = await shipments.transition({
+        organizationId,
+        shipmentId: shipment._id,
+        fromStatus: shipment.status,
+        toStatus: change.status,
+        note: change.note,
+        actorId: req.auth.user._id,
+        correlationId: req.requestId,
+      });
+
+      if (!updated) throw changedMeanwhile();
+
+      res.json(toShipmentResource(updated));
+    },
+  );
+
+  router.post(
+    '/:shipmentId/assign-carrier',
+    requirePermission(PERMISSIONS.SHIPMENT_ASSIGN_CARRIER),
+    requireCsrf(config),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+      const carrierId = parseRequiredId(req.body?.carrierId, 'carrierId');
+      const note = parseOptionalText(req.body?.note, 'note', { maxLength: 500 });
+
+      const updated = await shipments.assignCarrier({
+        organizationId,
+        shipmentId: shipment._id,
+        carrierId,
+        note,
+        actorId: req.auth.user._id,
+        correlationId: req.requestId,
+      });
+
+      if (!updated) throw changedMeanwhile();
+
+      res.json(toShipmentResource(updated));
+    },
+  );
+
+  router.get('/:shipmentId', requirePermission(PERMISSIONS.SHIPMENT_READ), async (req, res) => {
+    const organizationId = activeOrganizationId(req);
+    const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+
+    res.json(toShipmentResource(shipment));
+  });
+
+  async function findOrFail({ organizationId, shipmentId }) {
+    const shipment = await shipments.findById({ organizationId, shipmentId });
+    if (!shipment) {
+      throw new HttpError(404, 'SHIPMENT_NOT_FOUND', 'Shipment was not found.');
+    }
+    return shipment;
+  }
+
+  return router;
+}
+
+function changedMeanwhile() {
+  return new HttpError(
+    409,
+    'SHIPMENT_CHANGED',
+    'The shipment changed before this update was applied. Reload it and try again.',
+  );
+}

@@ -1,0 +1,709 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  assignShipmentCarrier,
+  changeShipmentStatus,
+  checkReadiness,
+  createCarrier,
+  createShipment,
+  errorMessage,
+  getAnalyticsOverview,
+  getAnalyticsThroughput,
+  listCarriers,
+  listMapShipments,
+  listShipmentAudit,
+  listShipmentEvents,
+  listShipments,
+  loadSession,
+  signIn,
+  signOut,
+} from './api/client.js';
+import { toStatusView } from './health/status.js';
+import MapView from './map/MapView.jsx';
+import ShipmentList from './map/ShipmentList.jsx';
+import ShipmentDetail from './map/ShipmentDetail.jsx';
+import ShipmentCreate from './map/ShipmentCreate.jsx';
+import FilterBar from './map/FilterBar.jsx';
+import SessionBar from './session/SessionBar.jsx';
+import LoginScreen from './session/LoginScreen.jsx';
+import {
+  EMPTY_FILTERS,
+  activeFilterCount,
+  addViewport,
+  buildShipmentQuery,
+} from './map/filterQuery.js';
+import { buildShipmentPayload, coordinateLabel, pointFromLatLng } from './map/createDraft.js';
+import AnalyticsPanel from './analytics/AnalyticsPanel.jsx';
+import {
+  ANALYTICS_REFRESH_MS,
+  DEFAULT_ANALYTICS_DAYS,
+  browserTimeZone,
+  buildAnalyticsQuery,
+} from './analytics/analytics.js';
+
+const POLL_INTERVAL_MS = 15000;
+const SEARCH_DEBOUNCE_MS = 300;
+const MUTATE_ROLES = new Set(['org_admin', 'ops_manager', 'dispatcher']);
+const AUDIT_ROLES = new Set(['org_admin', 'ops_manager']);
+const CARRIER_WRITE_ROLES = new Set(['org_admin', 'ops_manager']);
+const EMPTY_DRAFT = { active: false, step: null, origin: null, destination: null };
+const analyticsTimeZone = browserTimeZone();
+const EMPTY_FORM = { reference: '', mode: 'simulation', expectedDeliveryAt: '' };
+
+export default function App() {
+  const [readiness, setReadiness] = useState(null);
+  const [pending, setPending] = useState(true);
+  const [session, setSession] = useState(undefined);
+  const [sessionError, setSessionError] = useState(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState(null);
+  const [shipments, setShipments] = useState([]);
+  const [shipmentsError, setShipmentsError] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [carriers, setCarriers] = useState([]);
+  const [carriersError, setCarriersError] = useState(null);
+  const [carrierCreating, setCarrierCreating] = useState(false);
+  const [carrierFormError, setCarrierFormError] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsError, setEventsError] = useState(null);
+  const [auditEntries, setAuditEntries] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState(null);
+  const [mutating, setMutating] = useState(false);
+  const [mutationError, setMutationError] = useState(null);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [searchDraft, setSearchDraft] = useState('');
+  const [viewport, setViewport] = useState(null);
+  const [mapShipments, setMapShipments] = useState([]);
+  const [mapTruncated, setMapTruncated] = useState(false);
+  const [mapError, setMapError] = useState(null);
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState(null);
+  const [analyticsDays, setAnalyticsDays] = useState(DEFAULT_ANALYTICS_DAYS);
+  const [analyticsOverview, setAnalyticsOverview] = useState(null);
+  const [analyticsThroughput, setAnalyticsThroughput] = useState(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsRefreshing, setAnalyticsRefreshing] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState(null);
+
+  const refreshReadiness = useCallback(async () => {
+    setPending(true);
+    setReadiness(await checkReadiness());
+    setPending(false);
+  }, []);
+
+  useEffect(() => {
+    refreshReadiness();
+    const interval = setInterval(refreshReadiness, POLL_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [refreshReadiness]);
+
+  const refreshCarriers = useCallback(async () => {
+    const response = await listCarriers();
+
+    if (response.ok) {
+      setCarriers(response.body?.carriers ?? []);
+      setCarriersError(null);
+      return;
+    }
+
+    setCarriers([]);
+    setCarriersError(errorMessage(response));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    loadSession().then(async (response) => {
+      if (cancelled) return;
+
+      if (response.ok) {
+        setSession(response.body);
+        setSessionError(null);
+        await refreshCarriers();
+        return;
+      }
+
+      setSession(null);
+      setSessionError(response.status === 401 ? null : errorMessage(response));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshCarriers]);
+
+  const query = useMemo(() => buildShipmentQuery(filters), [filters]);
+  const mapQuery = useMemo(() => addViewport(query, viewport), [query, viewport]);
+
+  const activeOrganization =
+    session?.organizations?.find(
+      (organization) => organization.id === session.activeOrganizationId,
+    ) ?? null;
+  const canReadAudit = Boolean(activeOrganization && AUDIT_ROLES.has(activeOrganization.role));
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setFilters((previous) =>
+        previous.search === searchDraft ? previous : { ...previous, search: searchDraft },
+      );
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => clearTimeout(timer);
+  }, [searchDraft]);
+
+  useEffect(() => {
+    if (!session) {
+      setShipments([]);
+      setShipmentsError(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    listShipments(query).then((response) => {
+      if (cancelled) return;
+
+      const rows = response.ok ? (response.body?.shipments ?? []) : [];
+      setShipments(rows);
+      setShipmentsError(response.ok ? null : errorMessage(response));
+      setSelectedId((previous) =>
+        previous && rows.some((shipment) => shipment.id === previous) ? previous : null,
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [query, session]);
+
+  useEffect(() => {
+    if (!session || !viewport) {
+      setMapShipments([]);
+      setMapTruncated(false);
+      setMapError(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    listMapShipments(mapQuery).then((response) => {
+      if (cancelled) return;
+
+      setMapShipments(response.ok ? (response.body?.shipments ?? []) : []);
+      setMapTruncated(Boolean(response.ok && response.body?.truncated));
+      setMapError(response.ok ? null : errorMessage(response));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mapQuery, session, viewport]);
+
+  const readEvents = useCallback(async (shipmentId) => {
+    const response = await listShipmentEvents(shipmentId);
+
+    return {
+      events: response.ok ? (response.body?.events ?? []) : [],
+      error: response.ok ? null : errorMessage(response),
+    };
+  }, []);
+
+  const readAudit = useCallback(async (shipmentId) => {
+    const response = await listShipmentAudit(shipmentId);
+
+    return {
+      entries: response.ok ? (response.body?.entries ?? []) : [],
+      error: response.ok ? null : errorMessage(response),
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedId || !session) {
+      setEvents([]);
+      setEventsError(null);
+      setEventsLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setEventsLoading(true);
+
+    readEvents(selectedId).then((result) => {
+      if (cancelled) return;
+
+      setEvents(result.events);
+      setEventsError(result.error);
+      setEventsLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, session, readEvents]);
+
+  useEffect(() => {
+    if (!selectedId || !session || !canReadAudit) {
+      setAuditEntries([]);
+      setAuditError(null);
+      setAuditLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setAuditLoading(true);
+
+    readAudit(selectedId).then((result) => {
+      if (cancelled) return;
+
+      setAuditEntries(result.entries);
+      setAuditError(result.error);
+      setAuditLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, session, canReadAudit, readAudit]);
+
+  const analyticsQuery = useMemo(
+    () =>
+      buildAnalyticsQuery({
+        days: analyticsDays,
+        mode: filters.mode || 'live',
+        carrierId: filters.carrierId,
+        timeZone: analyticsTimeZone,
+      }),
+    [analyticsDays, filters.mode, filters.carrierId],
+  );
+
+  const readAnalytics = useCallback(async () => {
+    const [overviewResponse, throughputResponse] = await Promise.all([
+      getAnalyticsOverview(analyticsQuery),
+      getAnalyticsThroughput(analyticsQuery),
+    ]);
+    const failed = [overviewResponse, throughputResponse].find((response) => !response.ok);
+
+    return {
+      overview: overviewResponse.ok ? (overviewResponse.body?.overview ?? null) : null,
+      throughput: throughputResponse.ok ? (throughputResponse.body?.throughput ?? null) : null,
+      error: failed ? errorMessage(failed) : null,
+    };
+  }, [analyticsQuery]);
+
+  useEffect(() => {
+    if (!session) {
+      setAnalyticsOverview(null);
+      setAnalyticsThroughput(null);
+      setAnalyticsError(null);
+      setAnalyticsLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setAnalyticsLoading(true);
+
+    readAnalytics().then((result) => {
+      if (cancelled) return;
+
+      setAnalyticsOverview(result.overview);
+      setAnalyticsThroughput(result.throughput);
+      setAnalyticsError(result.error);
+      setAnalyticsLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session, readAnalytics]);
+
+  const refreshAnalytics = useCallback(async () => {
+    if (!session) return;
+    setAnalyticsRefreshing(true);
+
+    const result = await readAnalytics();
+    setAnalyticsOverview(result.overview);
+    setAnalyticsThroughput(result.throughput);
+    setAnalyticsError(result.error);
+    setAnalyticsRefreshing(false);
+  }, [session, readAnalytics]);
+
+  // Charts carry a generated time; refetch periodically so it does not age
+  // silently past the stale threshold.
+  useEffect(() => {
+    if (!session) return undefined;
+
+    const timer = setInterval(refreshAnalytics, ANALYTICS_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [session, refreshAnalytics]);
+
+  const handleSignIn = async (email, password) => {
+    setSigningIn(true);
+    setSignInError(null);
+
+    const response = await signIn(email, password);
+    setSigningIn(false);
+
+    if (!response.ok) {
+      setSignInError(errorMessage(response));
+      return;
+    }
+
+    setSession(response.body);
+    setSessionError(null);
+    setFilters(EMPTY_FILTERS);
+    setSearchDraft('');
+    setViewport(null);
+    setSelectedId(null);
+    setDraft(EMPTY_DRAFT);
+    setForm(EMPTY_FORM);
+    setCreateError(null);
+    await refreshCarriers();
+  };
+
+  const handleSignOut = async () => {
+    setSessionError(null);
+    const response = await signOut();
+
+    if (!response.ok && response.status !== 401) {
+      setSessionError(errorMessage(response));
+      return;
+    }
+
+    setSession(null);
+    setSessionError(null);
+    setShipments([]);
+    setShipmentsError(null);
+    setCarriers([]);
+    setCarriersError(null);
+    setCarrierFormError(null);
+    setCarrierCreating(false);
+    setEvents([]);
+    setEventsError(null);
+    setEventsLoading(false);
+    setAuditEntries([]);
+    setAuditError(null);
+    setAuditLoading(false);
+    setMutationError(null);
+    setMutating(false);
+    setFilters(EMPTY_FILTERS);
+    setSearchDraft('');
+    setViewport(null);
+    setMapShipments([]);
+    setMapError(null);
+    setSelectedId(null);
+    setAnalyticsOverview(null);
+    setAnalyticsThroughput(null);
+    setAnalyticsError(null);
+    setAnalyticsLoading(false);
+    setAnalyticsRefreshing(false);
+    setAnalyticsDays(DEFAULT_ANALYTICS_DAYS);
+    setDraft(EMPTY_DRAFT);
+    setForm(EMPTY_FORM);
+    setCreateError(null);
+  };
+
+  const handleSelect = useCallback((identity) => {
+    setSelectedId(identity);
+    setMutationError(null);
+  }, []);
+
+  const handleViewportChange = useCallback((bbox) => {
+    setViewport(bbox);
+  }, []);
+
+  const handleFilterChange = (patch) => {
+    setFilters((previous) => ({ ...previous, ...patch }));
+  };
+
+  const handleClearFilters = () => {
+    setFilters(EMPTY_FILTERS);
+    setSearchDraft('');
+  };
+
+  const startCreate = () => {
+    setDraft({ active: true, step: 'origin', origin: null, destination: null });
+    setForm(EMPTY_FORM);
+    setCreateError(null);
+  };
+
+  const cancelCreate = () => {
+    setDraft(EMPTY_DRAFT);
+    setCreateError(null);
+  };
+
+  const handleMapPick = useCallback((latlng) => {
+    let point;
+    try {
+      point = pointFromLatLng(latlng);
+    } catch (error) {
+      setCreateError(error.message);
+      return;
+    }
+
+    setDraft((previous) => {
+      if (!previous.active) return previous;
+
+      const place = { point, label: `Map point ${coordinateLabel(point)}` };
+
+      if (previous.step === 'origin') {
+        return { ...previous, origin: place, step: 'destination' };
+      }
+      if (previous.step === 'destination') {
+        return { ...previous, destination: place, step: 'details' };
+      }
+      return previous;
+    });
+  }, []);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setCreateError(null);
+
+    let payload;
+    try {
+      payload = buildShipmentPayload({
+        reference: form.reference,
+        mode: form.mode,
+        origin: draft.origin,
+        destination: draft.destination,
+        expectedDeliveryAt: form.expectedDeliveryAt,
+      });
+    } catch (error) {
+      setCreateError(error.message);
+      return;
+    }
+
+    setCreating(true);
+    const response = await createShipment(payload);
+    setCreating(false);
+
+    if (!response.ok) {
+      setCreateError(errorMessage(response));
+      return;
+    }
+
+    setFilters(EMPTY_FILTERS);
+    setSearchDraft('');
+    setShipments((previous) => [response.body, ...previous]);
+    setSelectedId(response.body.id);
+    setDraft(EMPTY_DRAFT);
+    setForm(EMPTY_FORM);
+    await refreshAnalytics();
+  };
+
+  const applyMutation = async (mutate) => {
+    if (!selectedId) return;
+
+    setMutating(true);
+    setMutationError(null);
+
+    const response = await mutate(selectedId);
+
+    if (!response.ok) {
+      setMutating(false);
+      setMutationError(errorMessage(response));
+      return;
+    }
+
+    const updated = response.body;
+    setShipments((previous) =>
+      previous.map((entry) => (entry.id === updated.id ? updated : entry)),
+    );
+
+    const [history, auditHistory] = await Promise.all([
+      readEvents(updated.id),
+      canReadAudit ? readAudit(updated.id) : { entries: [], error: null },
+    ]);
+
+    setEvents(history.events);
+    setEventsError(history.error);
+    setAuditEntries(auditHistory.entries);
+    setAuditError(auditHistory.error);
+    setMutating(false);
+    await refreshAnalytics();
+  };
+
+  const handleStatusChange = (status, note) =>
+    applyMutation((shipmentId) => changeShipmentStatus(shipmentId, status, note));
+
+  const handleAssignCarrier = (carrierId, note) =>
+    applyMutation((shipmentId) => assignShipmentCarrier(shipmentId, carrierId, note));
+
+  const handleCreateCarrier = async (name) => {
+    setCarrierCreating(true);
+    setCarrierFormError(null);
+
+    const response = await createCarrier(name);
+    setCarrierCreating(false);
+
+    if (!response.ok) {
+      setCarrierFormError(errorMessage(response));
+      return false;
+    }
+
+    setCarriers((previous) =>
+      [...previous.filter((carrier) => carrier.id !== response.body.id), response.body].sort(
+        (left, right) => left.name.localeCompare(right.name),
+      ),
+    );
+    return true;
+  };
+
+  const updateForm = (patch) => setForm((previous) => ({ ...previous, ...patch }));
+
+  if (session === undefined) {
+    return <main className="boot">Checking your session…</main>;
+  }
+
+  if (session === null) {
+    return (
+      <LoginScreen
+        readiness={readiness}
+        signingIn={signingIn}
+        error={signInError ?? sessionError}
+        onSignIn={handleSignIn}
+      />
+    );
+  }
+
+  const canMutate = Boolean(activeOrganization && MUTATE_ROLES.has(activeOrganization.role));
+  const canWriteCarriers = Boolean(
+    activeOrganization && CARRIER_WRITE_ROLES.has(activeOrganization.role),
+  );
+  const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null;
+  const view = toStatusView(readiness);
+  const filterCount = activeFilterCount(filters);
+  const emptyNote =
+    filterCount > 0
+      ? 'No shipments match these filters.'
+      : 'No shipments in this organization yet. Create the first one from the map.';
+  const pickMode = draft.active && (draft.step === 'origin' || draft.step === 'destination');
+
+  const markedIds = new Set(mapShipments.map((shipment) => shipment.id));
+  const mapList = [...mapShipments, ...(selected && !markedIds.has(selected.id) ? [selected] : [])];
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div>
+          <h1 className="title">Supply Chain Control Tower</h1>
+          <p className="subtitle">Map-first shipment workspace</p>
+        </div>
+        <div className="topbar__status">
+          <span className={`badge badge--${view.tone}`}>{view.label}</span>
+          <button type="button" className="retry" onClick={refreshReadiness} disabled={pending}>
+            {pending ? 'Checking…' : 'Check again'}
+          </button>
+        </div>
+      </header>
+
+      <SessionBar session={session} error={sessionError} onSignOut={handleSignOut} />
+
+      <FilterBar
+        filters={filters}
+        search={searchDraft}
+        carriers={carriers}
+        matchingCount={shipments.length}
+        viewCount={mapShipments.length}
+        onChange={handleFilterChange}
+        onSearchChange={setSearchDraft}
+        onClear={handleClearFilters}
+      />
+
+      {canMutate ? (
+        <ShipmentCreate
+          draft={draft}
+          form={form}
+          creating={creating}
+          error={createError}
+          onStart={startCreate}
+          onCancel={cancelCreate}
+          onFormChange={updateForm}
+          onSubmit={handleSubmit}
+        />
+      ) : null}
+
+      {mapError ? (
+        <p className="banner banner--warning" role="status">
+          {mapError}
+        </p>
+      ) : null}
+
+      {!mapError && mapTruncated ? (
+        <p className="banner banner--notice" role="status">
+          Showing the first 200 shipments in view. Zoom in to narrow the viewport.
+        </p>
+      ) : null}
+
+      <div className="workspace">
+        <ShipmentList
+          shipments={shipments}
+          selectedId={selectedId}
+          onSelect={handleSelect}
+          emptyNote={shipmentsError ?? emptyNote}
+        />
+        <div className="workspace__map">
+          <MapView
+            shipments={mapList}
+            fitShipments={shipments}
+            hubs={[]}
+            selectedId={selectedId}
+            onSelect={handleSelect}
+            draft={draft}
+            pickMode={pickMode}
+            onMapPick={handleMapPick}
+            onViewportChange={handleViewportChange}
+          />
+        </div>
+        <ShipmentDetail
+          shipment={selected}
+          events={events}
+          eventsLoading={eventsLoading}
+          eventsError={eventsError}
+          audit={{ entries: auditEntries, loading: auditLoading, error: auditError }}
+          canReadAudit={canReadAudit}
+          carriers={carriers}
+          carriersError={carriersError}
+          carrierAdmin={
+            canWriteCarriers
+              ? {
+                  creating: carrierCreating,
+                  error: carrierFormError,
+                  onCreate: handleCreateCarrier,
+                }
+              : null
+          }
+          canUpdate={canMutate}
+          busy={mutating}
+          error={mutationError}
+          onStatusChange={handleStatusChange}
+          onAssignCarrier={handleAssignCarrier}
+        />
+      </div>
+
+      <AnalyticsPanel
+        overview={analyticsOverview}
+        throughput={analyticsThroughput}
+        loading={analyticsLoading}
+        refreshing={analyticsRefreshing}
+        error={analyticsError}
+        days={analyticsDays}
+        mode={filters.mode || 'live'}
+        timeZone={analyticsTimeZone}
+        onRangeChange={setAnalyticsDays}
+        onRefresh={refreshAnalytics}
+      />
+
+      <footer className="footer">
+        <span>{view.detail}</span>
+        <span className="footer__meta">
+          {activeOrganization ? `${activeOrganization.name} · ${activeOrganization.role} · ` : ''}
+          Database check: {readiness?.checks?.mongodb?.status === 'ok' ? 'ok' : 'unavailable'}
+        </span>
+      </footer>
+    </div>
+  );
+}

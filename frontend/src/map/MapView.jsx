@@ -1,0 +1,513 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { setWorkerUrl } from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import maplibreGL from '@maplibre/maplibre-gl-leaflet';
+import 'leaflet/dist/leaflet.css';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { TILE_PROVIDERS, selectedTileProvider } from './tileProvider.js';
+import { bboxFromBounds } from './filterQuery.js';
+import {
+  LEGEND_ITEMS,
+  fitViewForPoints,
+  freshnessLabel,
+  locationTypeLabel,
+  plottablePoints,
+  shipmentFocusPoint,
+  statusGlyph,
+  statusMeta,
+} from './markers.js';
+import {
+  clusterCenter,
+  clusterDiameter,
+  clusterShipments,
+  clusterSummary,
+  donutBackground,
+} from './clusters.js';
+
+setWorkerUrl(maplibreWorkerUrl);
+
+const ENDPOINT_COLOR = '#c9d4e0';
+const CLUSTER_MAX_ZOOM = 11;
+
+export default function MapView({
+  shipments,
+  fitShipments = shipments,
+  hubs,
+  selectedId,
+  onSelect,
+  draft,
+  pickMode,
+  onMapPick,
+  onViewportChange,
+}) {
+  const containerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markerLayerRef = useRef(null);
+  const pickRef = useRef(null);
+  const viewportRef = useRef(null);
+  const shipmentsRef = useRef(shipments);
+  const fitShipmentsRef = useRef(fitShipments);
+  const drawRef = useRef(() => {});
+  const fittedRef = useRef(false);
+  const [notice, setNotice] = useState(null);
+  const [clusterIds, setClusterIds] = useState(null);
+
+  useEffect(() => {
+    pickRef.current = pickMode ? onMapPick : null;
+  }, [pickMode, onMapPick]);
+
+  useEffect(() => {
+    viewportRef.current = onViewportChange ?? null;
+  }, [onViewportChange]);
+
+  useEffect(() => {
+    shipmentsRef.current = shipments;
+  }, [shipments]);
+
+  useEffect(() => {
+    fitShipmentsRef.current = fitShipments;
+  }, [fitShipments]);
+
+  // A cluster either zooms apart or, when its shipments sit on the same point
+  // (many orders leaving one city), opens the list of what it contains.
+  const handleClusterClick = useCallback((cluster) => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (cluster.count > 1 && cluster.spread > 18 && map.getZoom() < CLUSTER_MAX_ZOOM) {
+      const bounds = L.latLngBounds(
+        cluster.members.map((member) => [
+          member.currentLocation.point[1],
+          member.currentLocation.point[0],
+        ]),
+      );
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 12, animate: true });
+      setClusterIds(null);
+      return;
+    }
+
+    setClusterIds(cluster.members.map((member) => member.id));
+  }, []);
+
+  const handleFit = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const fit = fitViewForPoints(plottablePoints(fitShipmentsRef.current, []));
+    if (!fit) return;
+
+    setClusterIds(null);
+    applyFit(map, fit, true);
+  }, []);
+
+  useEffect(() => {
+    setClusterIds(null);
+  }, [selectedId]);
+
+  useEffect(() => {
+    const map = L.map(containerRef.current, { minZoom: 4, maxZoom: 18 }).setView([21.8, 80.5], 6);
+    mapRef.current = map;
+
+    map.on('click', (event) => {
+      const pick = pickRef.current;
+      if (pick) pick(event.latlng);
+    });
+
+    let viewportTimer = null;
+    const emitViewport = () => {
+      const emit = viewportRef.current;
+      if (emit) emit(bboxFromBounds(map.getBounds()));
+    };
+
+    // One handler for both: the marker layer is clustered in pixels, so it has to
+    // be redrawn after any pan or zoom, and an open cluster no longer matches
+    // what is on screen once the map moves.
+    const handleMoveEnd = () => {
+      drawRef.current();
+      setClusterIds(null);
+      if (viewportTimer) clearTimeout(viewportTimer);
+      viewportTimer = setTimeout(emitViewport, 300);
+    };
+
+    map.on('moveend', handleMoveEnd);
+    map.whenReady(emitViewport);
+
+    let cancelled = false;
+    let vectorLayer = null;
+
+    const addRasterLayer = (provider) => {
+      if (cancelled) return;
+      const raster = L.tileLayer(provider.urlTemplate, {
+        attribution: provider.attribution,
+        maxZoom: provider.maxZoom,
+      });
+      raster.on('tileerror', () => {
+        setNotice('Map tiles could not be loaded. The shipment list and details remain available.');
+      });
+      raster.addTo(map);
+    };
+
+    const fallBackToRaster = () => {
+      setNotice('Vector tiles are unavailable. Showing the OpenStreetMap raster fallback.');
+      addRasterLayer(TILE_PROVIDERS.osm);
+    };
+
+    if (selectedTileProvider.kind === 'vector') {
+      try {
+        vectorLayer = maplibreGL({
+          style: selectedTileProvider.styleUrl,
+          attribution: selectedTileProvider.attribution,
+        }).addTo(map);
+
+        const styleMap = vectorLayer.getMaplibreMap?.();
+        let styleLoaded = false;
+
+        // MapLibre reports every resource error here, including late glyph and
+        // sprite misses. Only a failure before the style loads means the style
+        // itself is unusable and the raster fallback should take over.
+        styleMap?.on('style.load', () => {
+          styleLoaded = true;
+        });
+        styleMap?.on('error', () => {
+          if (styleLoaded || !vectorLayer || !map.hasLayer(vectorLayer)) return;
+          map.removeLayer(vectorLayer);
+          vectorLayer = null;
+          fallBackToRaster();
+        });
+      } catch {
+        fallBackToRaster();
+      }
+    } else {
+      addRasterLayer(selectedTileProvider);
+    }
+
+    return () => {
+      cancelled = true;
+      if (viewportTimer) clearTimeout(viewportTimer);
+      map.remove();
+      mapRef.current = null;
+      markerLayerRef.current = null;
+    };
+  }, []);
+
+  // Frame the first matching shipments once, so the map opens on data instead of
+  // an empty default extent. The fallback list covers the first load: the
+  // default viewport can be empty, in which case no map rows exist yet to fit.
+  // Later viewport changes are left to the operator.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || fittedRef.current) return;
+
+    const plotted = plottablePoints(shipments, []);
+    const fallback = plotted.length > 0 ? plotted : plottablePoints(fitShipments, []);
+    const fit = fitViewForPoints(fallback);
+    if (!fit) return;
+
+    fittedRef.current = true;
+    applyFit(map, fit, false);
+  }, [shipments, fitShipments]);
+
+  useEffect(() => {
+    const draw = () => {
+      const map = mapRef.current;
+      if (!map) return;
+
+      if (markerLayerRef.current) map.removeLayer(markerLayerRef.current);
+      const layer = L.layerGroup().addTo(map);
+      markerLayerRef.current = layer;
+
+      for (const hub of hubs) {
+        const marker = L.marker([hub.point[1], hub.point[0]], {
+          icon: divIcon('<span class="hub"></span>'),
+          keyboard: false,
+        });
+        marker.bindTooltip(hub.name, { direction: 'top', offset: [0, -8], className: 'map__tip' });
+        marker.addTo(layer);
+      }
+
+      const plottable = shipments.filter((shipment) => shipment.currentLocation?.point);
+      const selected = plottable.find((shipment) => shipment.id === selectedId) ?? null;
+
+      const project = (point) => {
+        const projected = map.latLngToContainerPoint([point[1], point[0]]);
+        return [projected.x, projected.y];
+      };
+
+      const radius = Math.max(16, 54 - map.getZoom() * 5);
+      const clusters = clusterShipments(plottable, { project, radius });
+
+      // The selected shipment stays inside its cluster: pulling it out hid the
+      // other same-city shipments behind it, so the badge is highlighted instead.
+      for (const cluster of clusters) {
+        const containsSelection = cluster.members.some((member) => member.id === selectedId);
+
+        if (cluster.count === 1) {
+          addShipmentDot(layer, cluster.members[0], onSelect, containsSelection);
+        } else {
+          addCluster(layer, cluster, handleClusterClick, containsSelection);
+        }
+      }
+
+      if (selected) {
+        addEndpoint(layer, selected.origin, `Origin · ${selected.reference}`);
+        addEndpoint(layer, selected.destination, `Destination · ${selected.reference}`);
+      }
+
+      if (draft?.origin) {
+        addDraftPoint(layer, draft.origin.point, `Draft origin ${draft.origin.label ?? ''}`);
+      }
+      if (draft?.destination) {
+        addDraftPoint(
+          layer,
+          draft.destination.point,
+          `Draft destination ${draft.destination.label ?? ''}`,
+        );
+      }
+    };
+
+    drawRef.current = draw;
+    draw();
+  }, [shipments, hubs, selectedId, draft, onSelect, handleClusterClick]);
+
+  // Pan to a newly selected shipment only when the selection itself changes.
+  // Depending on the shipment rows here re-centred the map after every viewport
+  // fetch, which made dragging snap back to the selected marker.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !selectedId) return;
+
+    const selected = shipmentsRef.current.find((shipment) => shipment.id === selectedId);
+    const point = shipmentFocusPoint(selected);
+    if (point) map.panTo([point.coordinates[1], point.coordinates[0]], { animate: true });
+  }, [selectedId]);
+
+  const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null;
+  const clustered = clusterIds
+    ? shipments.filter((shipment) => clusterIds.includes(shipment.id))
+    : [];
+  const canFit = plottablePoints(fitShipments, []).length > 0;
+
+  return (
+    <div className={pickMode ? 'map map--picking' : 'map'}>
+      <div
+        ref={containerRef}
+        className="map__canvas"
+        role="application"
+        aria-label="Shipment map"
+      />
+
+      {canFit ? (
+        <button
+          type="button"
+          className="map__fit"
+          title="Frame the filtered shipments"
+          onClick={handleFit}
+        >
+          Fit
+        </button>
+      ) : null}
+
+      <div className="map__legend" aria-label="Map legend">
+        <p className="map__legend-title">Legend</p>
+        <ul className="map__legend-items">
+          {LEGEND_ITEMS.map((item) => (
+            <li key={item.status}>
+              <span className={dotClass(item.tone, item.glyph)} aria-hidden="true" />
+              <span>{item.label}</span>
+            </li>
+          ))}
+          <li>
+            <span className={dotClass('warning', 'dashed')} aria-hidden="true" />
+            <span>Simulated</span>
+          </li>
+          <li>
+            <span className="cluster-sample" aria-hidden="true" />
+            <span>Cluster</span>
+          </li>
+        </ul>
+      </div>
+
+      {clustered.length > 0 ? (
+        <section className="map-panel" aria-label="Clustered shipments">
+          <header className="map-panel__head">
+            <p className="map-panel__eyebrow">{clustered.length} shipments at this point</p>
+            <button
+              type="button"
+              className="map-panel__close"
+              aria-label="Close cluster list"
+              onClick={() => setClusterIds(null)}
+            >
+              ×
+            </button>
+          </header>
+
+          <ul className="map-panel__list">
+            {clustered.map((shipment) => {
+              const meta = statusMeta(shipment.status);
+
+              return (
+                <li key={shipment.id}>
+                  <button
+                    type="button"
+                    className="map-panel__row"
+                    onClick={() => {
+                      setClusterIds(null);
+                      onSelect(shipment.id);
+                    }}
+                  >
+                    <span
+                      className={dotClass(meta.tone, statusGlyph(shipment.status))}
+                      aria-hidden="true"
+                    />
+                    <span className="map-panel__ref">{shipment.reference}</span>
+                    <span className="map-panel__status">{meta.label}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : selected ? (
+        <section className="map-panel" aria-label="Selected shipment">
+          <header className="map-panel__head">
+            <p className="map-panel__eyebrow">Selected</p>
+            <button
+              type="button"
+              className="map-panel__close"
+              aria-label="Clear selection"
+              onClick={() => onSelect(null)}
+            >
+              ×
+            </button>
+          </header>
+
+          <p className="map-panel__ref map-panel__ref--large">{selected.reference}</p>
+
+          <p className="map-panel__line">
+            <span className={`chip chip--${statusMeta(selected.status).tone}`}>
+              {statusMeta(selected.status).label}
+            </span>
+            <span className="map-panel__muted">
+              {selected.mode === 'simulation' ? 'Simulated' : 'Live'}
+            </span>
+          </p>
+
+          <p className="map-panel__muted">
+            {locationTypeLabel(selected.currentLocation?.type)} ·{' '}
+            {freshnessLabel(selected.currentLocation?.observedAt)}
+          </p>
+        </section>
+      ) : null}
+
+      {notice ? (
+        <p className="map__notice" role="status">
+          {notice}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function applyFit(map, fit, animate) {
+  if (fit.type === 'center') {
+    map.setView(fit.center, fit.zoom, { animate });
+    return;
+  }
+
+  map.fitBounds(fit.bounds, {
+    padding: [fit.padding, fit.padding],
+    maxZoom: fit.maxZoom,
+    animate,
+  });
+}
+
+function divIcon(html) {
+  return L.divIcon({ className: 'map-icon', iconSize: [0, 0], iconAnchor: [0, 0], html });
+}
+
+function dotClass(tone, glyph) {
+  return `dot tone-${tone}${glyph === 'hollow' ? ' dot--hollow' : ''}${
+    glyph === 'dashed' ? ' dot--dashed' : ''
+  }`;
+}
+
+function addShipmentDot(layer, shipment, onSelect, selected = false) {
+  const meta = statusMeta(shipment.status);
+  const classes = ['ship', `tone-${meta.tone}`];
+
+  if (statusGlyph(shipment.status) === 'hollow') classes.push('ship--hollow');
+  if (shipment.mode === 'simulation') classes.push('ship--simulated');
+  if (selected) classes.push('ship--selected');
+
+  const marker = L.marker([shipment.currentLocation.point[1], shipment.currentLocation.point[0]], {
+    icon: divIcon(`<span class="${classes.join(' ')}"></span>`),
+    keyboard: false,
+    riseOnHover: true,
+    zIndexOffset: selected ? 1000 : 0,
+  });
+
+  marker.bindTooltip(`${shipment.reference} · ${meta.label}`, {
+    direction: 'top',
+    offset: [0, -10],
+    className: 'map__tip',
+  });
+  marker.on('click', () => onSelect(shipment.id));
+  marker.addTo(layer);
+}
+
+function addCluster(layer, cluster, onClick, selected = false) {
+  const center = clusterCenter(cluster);
+  const classes = ['cluster'];
+
+  if (cluster.simulated) classes.push('cluster--simulated');
+  if (selected) classes.push('cluster--selected');
+
+  const marker = L.marker([center[1], center[0]], {
+    icon: divIcon(
+      `<span class="${classes.join(' ')}" style="--size:${clusterDiameter(
+        cluster.count,
+      )}px;--ring:${donutBackground(cluster.breakdown)}"><span class="cluster__count">${
+        cluster.count
+      }</span></span>`,
+    ),
+    keyboard: false,
+    riseOnHover: true,
+    zIndexOffset: selected ? 1000 : 0,
+  });
+
+  marker.bindTooltip(`${cluster.count} shipments · ${clusterSummary(cluster.breakdown)}`, {
+    direction: 'top',
+    offset: [0, -10],
+    className: 'map__tip',
+  });
+  marker.on('click', () => onClick(cluster));
+  marker.addTo(layer);
+}
+
+function addEndpoint(layer, place, tooltip) {
+  if (!place?.point) return;
+
+  const marker = L.circleMarker([place.point[1], place.point[0]], {
+    radius: 5,
+    color: ENDPOINT_COLOR,
+    weight: 1.5,
+    dashArray: '2 3',
+    fillColor: '#14181d',
+    fillOpacity: 0,
+  });
+  marker.bindTooltip(tooltip, { direction: 'top', className: 'map__tip' });
+  marker.addTo(layer);
+}
+
+function addDraftPoint(layer, point, tooltip) {
+  const marker = L.circleMarker([point.coordinates[1], point.coordinates[0]], {
+    radius: 7,
+    color: '#e6eaf0',
+    weight: 2,
+    fillColor: '#4a90c2',
+    fillOpacity: 0.9,
+  });
+  marker.bindTooltip(tooltip, { direction: 'top', className: 'map__tip' });
+  marker.addTo(layer);
+}

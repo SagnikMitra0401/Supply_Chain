@@ -1,0 +1,59 @@
+export const PERMISSIONS = Object.freeze({
+  SHIPMENT_READ: 'shipment.read',
+  SHIPMENT_CREATE: 'shipment.create',
+  SHIPMENT_UPDATE: 'shipment.update',
+  SHIPMENT_ASSIGN_CARRIER: 'shipment.assignCarrier',
+  SHIPMENT_REROUTE: 'shipment.reroute',
+  EXCEPTION_ACKNOWLEDGE: 'exception.acknowledge',
+  EXCEPTION_RESOLVE: 'exception.resolve',
+  CARRIER_WRITE: 'carrier.write',
+  HUB_WRITE: 'hub.write',
+  MEMBER_MANAGE: 'member.manage',
+  ORGANIZATION_MANAGE: 'organization.manage',
+  ANALYTICS_READ: 'analytics.read',
+  AUDIT_READ: 'audit.read',
+});
+
+export const ROLES = Object.freeze({
+  ORG_ADMIN: 'org_admin',
+  OPS_MANAGER: 'ops_manager',
+  DISPATCHER: 'dispatcher',
+  VIEWER: 'viewer',
+});
+
+const READ_ONLY = [PERMISSIONS.SHIPMENT_READ, PERMISSIONS.ANALYTICS_READ];
+
+const MATRIX = Object.freeze({
+  [ROLES.ORG_ADMIN]: new Set(Object.values(PERMISSIONS)),
+  [ROLES.OPS_MANAGER]: new Set([
+    ...READ_ONLY,
+    PERMISSIONS.SHIPMENT_CREATE,
+    PERMISSIONS.SHIPMENT_UPDATE,
+    PERMISSIONS.SHIPMENT_ASSIGN_CARRIER,
+    PERMISSIONS.SHIPMENT_REROUTE,
+    PERMISSIONS.EXCEPTION_ACKNOWLEDGE,
+    PERMISSIONS.EXCEPTION_RESOLVE,
+    PERMISSIONS.CARRIER_WRITE,
+    PERMISSIONS.HUB_WRITE,
+    PERMISSIONS.AUDIT_READ,
+  ]),
+  [ROLES.DISPATCHER]: new Set([
+    ...READ_ONLY,
+    PERMISSIONS.SHIPMENT_CREATE,
+    PERMISSIONS.SHIPMENT_UPDATE,
+    PERMISSIONS.SHIPMENT_ASSIGN_CARRIER,
+    PERMISSIONS.SHIPMENT_REROUTE,
+    PERMISSIONS.EXCEPTION_ACKNOWLEDGE,
+  ]),
+  [ROLES.VIEWER]: new Set(READ_ONLY),
+});
+
+const NO_PERMISSIONS = new Set();
+
+export function permissionsForRole(role) {
+  return MATRIX[role] ?? NO_PERMISSIONS;
+}
+
+export function hasPermission(role, permission) {
+  return permissionsForRole(role).has(permission);
+}

@@ -1,0 +1,65 @@
+# Supply Chain Control Tower
+
+> Project blueprint and AI-agent operating manual. This repository is the source of truth for product intent, architecture, design constraints, security, and delivery decisions.
+
+## Start here
+
+1. Read [`PROJECT.md`](PROJECT.md) for the product definition and scope.
+2. Read [`REQUIREMENTS.md`](docs/REQUIREMENTS.md) for testable functional and non-functional requirements.
+3. Read [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) before changing system structure.
+4. Read [`MAP_UX.md`](docs/MAP_UX.md) before implementing any shipment workflow.
+5. Read [`AGENT_RULES.md`](AGENT_RULES.md) before asking an AI coding agent to edit code.
+6. Read [`ROADMAP.md`](docs/ROADMAP.md) and implement only the current phase.
+
+## Documentation map
+
+| File | Owns |
+|---|---|
+| `PROJECT.md` | Product purpose, users, goals, scope and success definition |
+| `AGENT_RULES.md` | Mandatory instructions for AI coding agents and contributors |
+| `docs/REQUIREMENTS.md` | Functional requirements and measurable quality requirements |
+| `docs/ARCHITECTURE.md` | System boundaries, components, deployment shape and key flows |
+| `docs/MAP_UX.md` | Map-first interaction model and map behaviour |
+| `docs/DATA_MODEL.md` | MongoDB collections, indexes, data ownership and retention |
+| `docs/EVENT_PIPELINE.md` | Event contracts, ingestion, processing, ordering, retries and replay |
+| `docs/API_REALTIME.md` | REST API conventions and Socket.IO event contracts |
+| `docs/SECURITY_COMPLIANCE.md` | Threat model, security controls, privacy and compliance worklist |
+| `docs/TESTING.md` | Test strategy, failure drills, load tests and acceptance criteria |
+| `docs/DEPLOYMENT.md` | Local setup, environments, Vercel, Render and Atlas deployment |
+| `docs/AI_ML_ROADMAP.md` | Future predictive ETA, anomaly detection and AI assistant |
+| `docs/ROADMAP.md` | Delivery phases and definition of done |
+| `docs/DESIGN_SYSTEM.md` | Visual language and interaction consistency |
+| `docs/adr/` | Architecture Decision Records; one file per material decision |
+| `docs/RESEARCH_REFERENCES.md` | Official documentation and external references checked during planning |
+
+## Source-of-truth rules
+
+- Product scope lives in `PROJECT.md` and `REQUIREMENTS.md`.
+- Architecture decisions live in `ARCHITECTURE.md` and are explained/changed through ADRs.
+- Implementation-specific contracts live in the relevant API, data, pipeline and UX documents.
+- If two documents conflict, do not guess. Stop, identify the conflict, and propose a small ADR or documentation correction.
+- Update documentation in the same change that alters a contract or architectural decision.
+- Do not copy whole sections from one document into another. Link to the owner document instead.
+
+## Initial implementation stance
+
+- Frontend: React + Vite, JavaScript (not TypeScript unless the owner explicitly changes this decision).
+- Backend: Node.js + Express.
+- Real-time: Socket.IO.
+- Primary database: MongoDB Atlas.
+- Queue/job processing: BullMQ backed by Redis.
+- Maps: Leaflet initially, with a provider abstraction for tiles/geocoding/routing.
+- Deployment target: Vercel frontend, Render backend, MongoDB Atlas database.
+- Initial architecture: modular monolith with separately runnable worker process; do not begin with a fleet of microservices.
+- Simulation and live data must be isolated by environment and data-source identity.
+- All shipment operations must be map-contextual. A shipment's map position, route, origin/destination or affected geography must be visible or explicitly represented during the action.
+
+## Important reality check
+
+A production-oriented codebase can be developed and tested using free tiers, but free hosting tiers do not provide production availability guarantees. Render free web services can sleep and have ephemeral filesystems and single-instance constraints. Atlas Free has feature and operational limits. Never claim high availability, compliance certification, or production SLA solely because the application uses these providers.
+
+## How to ask an AI agent to begin
+
+Use a prompt such as:
+
+> Read README.md, PROJECT.md, AGENT_RULES.md, docs/REQUIREMENTS.md, docs/ARCHITECTURE.md and docs/ROADMAP.md. Summarize the current constraints and propose the smallest implementation task in Phase 0. Do not write application code until you have identified the existing repository structure and reported any conflicts with these documents.
