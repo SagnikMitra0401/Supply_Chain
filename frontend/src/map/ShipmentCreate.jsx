@@ -1,4 +1,5 @@
 import { coordinateLabel } from './createDraft.js';
+import { SIMULATION_DISABLED_HINT, modeOptions } from '../session/allowedModes.js';
 
 export default function ShipmentCreate({
   draft,
@@ -6,19 +7,26 @@ export default function ShipmentCreate({
   creating,
   error,
   notice = null,
+  session,
   onStart,
   onCancel,
   onFormChange,
   onSubmit,
 }) {
+  const modes = modeOptions(session);
+  const simulationAvailable = modes.some((option) => option.value === 'simulation');
+  // "All modes" applies to filtering, not to creating one shipment.
+  const createModes = modes.filter((option) => option.value !== '');
+
   if (!draft.active) {
     return (
       <section className="create">
         <button type="button" className="create__start" onClick={onStart}>
           New shipment — pick origin and destination on the map
         </button>
+        {!simulationAvailable ? <p className="create__hint">{SIMULATION_DISABLED_HINT}</p> : null}
         {notice ? (
-          <p className="banner banner--notice" role="status">
+          <p className="feedback feedback--notice" role="status">
             {notice}
           </p>
         ) : null}
@@ -77,8 +85,11 @@ export default function ShipmentCreate({
                 value={form.mode}
                 onChange={(event) => onFormChange({ mode: event.target.value })}
               >
-                <option value="simulation">Simulation</option>
-                <option value="live">Live</option>
+                {createModes.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.value === 'simulation' ? 'Simulation' : option.label}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="field">
@@ -96,14 +107,16 @@ export default function ShipmentCreate({
         </form>
       )}
 
+      {!simulationAvailable ? <p className="create__hint">{SIMULATION_DISABLED_HINT}</p> : null}
+
       {error ? (
-        <p className="form-error" role="alert">
+        <p className="feedback feedback--error" role="alert">
           {error}
         </p>
       ) : null}
 
       {!error && notice ? (
-        <p className="banner banner--notice" role="status">
+        <p className="feedback feedback--notice" role="status">
           {notice}
         </p>
       ) : null}

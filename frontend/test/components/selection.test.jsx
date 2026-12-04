@@ -85,6 +85,8 @@ vi.mock('../../src/api/client.js', () => ({
   signIn: vi.fn(),
   signOut: vi.fn(),
   listCarriers: vi.fn(async () => ({ ok: true, status: 200, body: { carriers: [] } })),
+  listHubs: vi.fn(async () => ({ ok: true, status: 200, body: { hubs: [] } })),
+  switchOrganization: vi.fn(),
   createCarrier: vi.fn(),
   createShipment: vi.fn(async (input) => ({
     ok: true,
@@ -213,7 +215,9 @@ describe('map, list and detail selection', () => {
     await waitFor(() => {
       expect(within(detailPanel()).getByText('LIVE-1')).toBeTruthy();
     });
-    expect(listButton('LIVE-1').getAttribute('aria-pressed')).toBe('true');
+    const row = listButton('LIVE-1').closest('tr');
+    expect(row.getAttribute('aria-selected')).toBe('true');
+    expect(row.className).toContain('list__row--selected');
   });
 
   it('clears the selection and detail when a filter removes the selected shipment', async () => {

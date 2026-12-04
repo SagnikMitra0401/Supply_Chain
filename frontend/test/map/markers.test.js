@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LEGEND_GROUPS,
   LEGEND_ITEMS,
+  FRESHNESS_ITEMS,
+  MODE_ITEMS,
   fitViewForPoints,
   freshnessLabel,
+  freshnessState,
   locationTypeLabel,
   mappableShipments,
+  modeLabel,
   plottablePoints,
   shipmentFocusPoint,
   statusGlyph,
@@ -34,10 +39,11 @@ describe('tile provider', () => {
 });
 
 describe('status and provenance labels', () => {
-  it('maps each shipment status to a label and tone', () => {
-    expect(statusMeta('exception')).toEqual({ label: 'Exception', tone: 'danger' });
+  it('maps each shipment status to a label and a status-keyed tone', () => {
+    expect(statusMeta('exception')).toEqual({ label: 'Exception', tone: 'exception' });
     expect(statusMeta('in_transit').label).toBe('In transit');
-    expect(statusMeta('not-a-status').tone).toBe('neutral');
+    expect(statusMeta('not-a-status').tone).toBe('created');
+    expect(statusMeta(null).label).toBe('Unknown status');
   });
 
   it('names every location type distinctly', () => {
@@ -63,6 +69,25 @@ describe('freshness', () => {
 
   it('does not produce a negative age for clock skew', () => {
     expect(freshnessLabel('2026-12-03T12:05:00.000Z', now)).toBe('Observed just now');
+  });
+
+  it('classifies the same thresholds the label and ring use', () => {
+    const at = (minutes) => new Date(now - minutes * 60_000).toISOString();
+
+    expect(freshnessState(null, now)).toBe('unknown');
+    expect(freshnessState('not-a-date', now)).toBe('unknown');
+    expect(freshnessState(at(0), now)).toBe('fresh');
+    expect(freshnessState(at(15), now)).toBe('fresh');
+    expect(freshnessState(at(16), now)).toBe('aging');
+    expect(freshnessState(at(120), now)).toBe('aging');
+    expect(freshnessState(at(121), now)).toBe('stale');
+    expect(freshnessState(at(-5), now)).toBe('fresh');
+  });
+
+  it('labels the mode without a hue', () => {
+    expect(modeLabel('simulation')).toBe('Simulated');
+    expect(modeLabel('live')).toBe('Live');
+    expect(modeLabel(undefined)).toBe('Live');
   });
 });
 
@@ -159,14 +184,14 @@ describe('legend and marker glyphs', () => {
     ]);
   });
 
-  it('assigns every row a tone that the CSS palette defines', () => {
+  it('gives every status a distinct tone that the CSS palette defines', () => {
     const tones = new Set(LEGEND_ITEMS.map((entry) => entry.tone));
-    expect([...tones].sort()).toEqual(['danger', 'info', 'neutral', 'positive', 'warning']);
+    expect(tones.size).toBe(LEGEND_ITEMS.length);
 
     const byStatus = Object.fromEntries(LEGEND_ITEMS.map((entry) => [entry.status, entry]));
-    expect(byStatus.created.tone).toBe('neutral');
-    expect(byStatus.cancelled.tone).toBe('neutral');
-    expect(byStatus.in_transit.tone).toBe('info');
+    expect(byStatus.created.tone).toBe('created');
+    expect(byStatus.cancelled.tone).toBe('cancelled');
+    expect(byStatus.in_transit.tone).toBe('in-transit');
   });
 
   it('distinguishes cancelled from created by shape, not just colour', () => {
@@ -174,5 +199,35 @@ describe('legend and marker glyphs', () => {
     expect(statusGlyph('cancelled')).toBe('hollow');
     expect(statusGlyph('in_transit')).toBe('filled');
     expect(statusGlyph('not-a-status')).toBe('filled');
+  });
+});
+
+describe('legend grouping', () => {
+  it('never merges status, freshness and mode', () => {
+    expect(LEGEND_GROUPS.map((group) => group.id)).toEqual(['status', 'freshness', 'mode']);
+    expect(LEGEND_GROUPS.every((group) => group.items.length > 0)).toBe(true);
+  });
+
+  it('covers every status, all four freshness states and both modes', () => {
+    const byId = Object.fromEntries(LEGEND_GROUPS.map((group) => [group.id, group]));
+
+    expect(byId.status.items.map((item) => item.status)).toEqual(
+      LEGEND_ITEMS.map((item) => item.status),
+    );
+    expect(byId.freshness.items.map((item) => item.state)).toEqual(
+      FRESHNESS_ITEMS.map((item) => item.state),
+    );
+    expect(byId.mode.items.map((item) => item.mode)).toEqual(['live', 'simulation']);
+    expect(MODE_ITEMS).toHaveLength(2);
+  });
+
+  it('gives each group a text label, not colour alone', () => {
+    for (const group of LEGEND_GROUPS) {
+      expect(group.title.length).toBeGreaterThan(0);
+      for (const item of group.items) {
+        expect(typeof item.label).toBe('string');
+        expect(item.label.length).toBeGreaterThan(0);
+      }
+    }
   });
 });

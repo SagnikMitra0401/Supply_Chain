@@ -4,6 +4,12 @@
 > language, tokens, density, motion and the anti-slop rules. Where the two touch,
 > `MAP_UX.md` decides *what the operator can do*; this file decides *how it looks*.
 > `AGENT_RULES.md` wins over both.
+>
+> **Implementation status, 2026-12-05:** this specification is implemented in
+> `frontend/src/styles.css` (tokens in `:root`, block ends line 94) and the
+> components named in §11. The "present today" notes in §2 record the state at
+> the time each rule was written; where the code has since changed, the note now
+> says so. Open work lives in [`DESIGN_GAPS.md`](DESIGN_GAPS.md).
 
 ## 1. Art direction
 
@@ -31,8 +37,10 @@ replacement, and whether the pattern is present in the codebase **today**.
    template and signals "marketing", not "tool".
    *Do instead:* flat surface, no gradient behind content. One optional 2%
    radial wash is permitted on the sign-in screen only.
-   *Present today:* partially — `styles.css:1089` paints a radial gradient glow
-   behind the login card. Reduce it or remove; never add gradients elsewhere.
+   *Present today:* **fixed 2026-12-05.** The radial glow is gone; `.login`
+   is flat `--surface-1` and the card is `--surface-2` with a
+   `--border-strong` edge (`styles.css:1344-1361`). Never add a gradient
+   elsewhere.
 
 2. **Three equal rounded cards in a row under a hero.
    *Why:* the canonical "features" strip; it separates content that has no
@@ -75,17 +83,17 @@ replacement, and whether the pattern is present in the codebase **today**.
    *Why:* they address the reader as a visitor, not an operator with a task.
    *Do instead:* state the condition and the next action in the operator's
    vocabulary: "No shipments match these filters. Clear filters."
-   *Present today:* mostly good — `App.jsx:579-582`, `ShipmentDetail.jsx:44`.
-   Two exceptions to fix: the login screen's marketing hint and its duplicated
-   second hint paragraph (`LoginScreen.jsx:14-16,61-63`).
+   *Present today:* **fixed 2026-12-05.** `LoginScreen.jsx:14-17` now carries
+   one hint: what the workspace is, plus that access needs an organization
+   membership. The duplicate second paragraph is gone.
 
 8. **Centred marketing copy inside the operational tool.
    *Why:* centred multi-line prose is a landing-page layout; operators scan
    left-aligned data.
    *Do instead:* left-align everything inside the workspace. Centring is
    allowed only for the sign-in card and true modals.
-   *Present today:* the sign-in card is centred (correct); its copy is
-   marketing-flavoured (see rule 7).
+   *Present today:* the sign-in card is centred (correct) and its copy is now
+   operational rather than marketing (`LoginScreen.jsx:14-17`). Good.
 
 9. **Drop shadows on flat data surfaces (tables, charts, lists, panels that are
    in the document flow).
@@ -128,25 +136,30 @@ replacement, and whether the pattern is present in the codebase **today**.
     control look like an alert.
     *Do instead:* chrome uses one accent (`--focus`) and neutrals only. Status
     hues appear exclusively on status-bearing elements.
-    *Present today:* **yes** — `.retry:focus-visible` uses `--positive`
-    (`styles.css:115`) while every other control focuses with `--info`. Fix.
+    *Present today:* **fixed 2026-12-05.** Every `:focus-visible` uses
+    `--focus-ring` (for example `styles.css:196,353,1149,1489-1491`); no focus
+    rule references a status token.
 
 15. **Colour as the only carrier of status, freshness or mode.**
     *Why:* ~8% of men have a colour-vision deficiency, and a screenshot in
     greyscale must still be readable.
     *Do instead:* the three orthogonal encodings in §4. Every marker has a
     shape and a text label in its tooltip and list row.
-    *Present today:* partly — glyphs exist (`markers.js:21-28`) but freshness
-    and mode rely on wording only, and the legend dot is not reachable by
-    keyboard because the legend is `pointer-events: none` (`styles.css:292`).
+    *Present today:* **fixed 2026-12-05.** Glyphs exist (`markers.js:21-28`);
+    freshness is now a marker ring and a list glyph (`ship--freshness-*`,
+    `list__freshness--*`, `styles.css:415-455,682-710`); mode is a dashed ring;
+    and the legend is a `<details>` element reachable by keyboard
+    (`MapView.jsx:365`). Two residual issues are tracked as gaps 27 and 28.
 
 16. **Pulsing / breathing "live" indicators, ambient animation, looping
     glows.**
     *Why:* it promises a data stream. This phase has no WebSocket, so a pulse
     would be a lie as well as a cliché.
     *Do instead:* static state, explicit "fetched 2 min ago — updates are not
-    pushed" text (already implemented in `frontend/src/health/dataState.js`).
-    *Present today:* no. Do not add until Phase 2 actually delivers pushes.
+    pushed" text (`frontend/src/health/dataState.js`, rendered in the footer at
+    `App.jsx:618,740`).
+    *Present today:* no pulse, and the honest fetch-age line is shown. Covers
+    gap 18. Do not add a glow until Phase 2 actually delivers pushes.
 
 17. **Fake precision and invented numbers** (a chart axis that starts at a
     non-zero baseline for bars, a percentage with no denominator, a "trend"
@@ -156,16 +169,17 @@ replacement, and whether the pattern is present in the codebase **today**.
     *Do instead:* bars always start at zero; label sparse data as sparse; never
     interpolate gaps.
     *Present today:* bars are relative to peak and zero-based
-    (`analytics/analytics.js:64-69`). Keep; add an explicit "peak N/day" axis
-    label, which exists (`AnalyticsPanel.jsx:152-158`).
+    (`analytics/analytics.js:64-69`) and the chart captions its range and peak
+    (`AnalyticsPanel.jsx`). Keep; no invented trend.
 
 18. **Token drift: hard-coded colours and sizes outside the token block.**
     *Why:* it is the fingerprint of generated CSS — values copied per rule
     rather than derived from a system.
     *Do instead:* every colour and spacing value comes from a token in §3/§5.
-    *Present today:* **yes** — `#e0b070` (`styles.css:130,657`), `#e08a82`
-    (`:817`), `#6bb0e0` (`:1345`), `#8fa3b8` (`:493`), `#c9d4e0`
-    (`MapView.jsx:30`), plus five near-duplicate dark hexes. Consolidate.
+    *Present today:* **fixed 2026-12-05.** No raw colour exists outside the
+    `:root` token block: the last colour literal after line 94 is none, and
+    `MapView.jsx` no longer carries a hex (the old `ENDPOINT_COLOR` is gone). Verify
+    with the grep in gap 4.
 
 19. **Layout coupled to magic pixel offsets** (`calc(100vh - 300px)`).
     *Why:* it betrays a layout assembled by trial and error, and it breaks when
@@ -173,15 +187,17 @@ replacement, and whether the pattern is present in the codebase **today**.
     *Do instead:* flex/grid with `min-height: 0` and `flex: 1`, as the workspace
     already does (`styles.css:139-145`); give the map `flex: 1` inside its grid
     cell.
-    *Present today:* **yes** — `.list/.detail` and `.map` both use
-    `calc(100vh - 300px)` (`styles.css:154,267`).
+    *Present today:* **fixed 2026-12-05.** No `calc(100vh - Npx)` remains;
+    `.workspace` uses `flex: 1; min-height: 0` with `300px | 1fr | 320px`, and
+    `.workspace__map` and the panels fill their cells (`styles.css:239-262`).
 
 20. **Dead style hooks / orphan classes.**
     *Why:* classes referenced by JSX with no CSS (or vice versa) mean the visual
     system and the components have drifted — a generated-code symptom.
     *Do instead:* every class in JSX resolves to a rule; every rule is used.
-    *Present today:* **yes** — `workspace__map`, `analytics__status-label`,
-    `create__steps`, `filters__search` are referenced but unstyled.
+    *Present today:* **fixed 2026-12-05.** All four classes now resolve to a
+    rule (`workspace__map`, `analytics__status-label`, `create__steps`,
+    `filters__search`; `styles.css`). Keep a periodic orphan check.
 
 ## 3. Colour tokens
 
@@ -213,9 +229,9 @@ signalled by this fill alone** — pair it with a 2px left accent bar and
 | `--border-strong` | `#5b6977` | 3.04:1 | Input/button boundaries, selected panel edge |
 | `--border-focus` | `#6cb6e8` | 7.75:1 | Focus ring, 2px |
 
-The current `--line #2b333d` is 1.3:1 on `--surface-2` and is the *only*
-boundary on inputs and buttons (`styles.css:799`), which fails 1.4.11 for
-controls. Split it into subtle/strong as above.
+The old `--line #2b333d` (1.34:1 on `--surface-2`) is retired. Inputs, selects
+and buttons now use `--border-strong` (`styles.css:1134-1138`); separators use
+`--border-subtle`.
 
 ### 3.3 Text
 
@@ -242,9 +258,9 @@ Measured on `--surface-2` `#171c22`.
 
 The `delayed`, `exception` and `delivered` shapes are proposals for Phase 1.5
 iconography; until a shape set exists, the text label carries the distinction
-and the dot colour is supplementary. The current `--danger #b3574f` is
-3.58:1 on `--surface-2`, used as 10px chip text (`styles.css:229-258`) — a real
-contrast failure that `#e2705f` fixes.
+and the dot colour is supplementary. The retired `--danger #b3574f` was 3.58:1
+on `--surface-2` and was used as 10px chip text; `#e2705f` replaces it and the
+status tokens are the only status hues in `:root` (`styles.css:28-34`).
 
 ### 3.5 Freshness (no hue)
 
@@ -257,15 +273,16 @@ Freshness is **not** a status colour and must not borrow one.
 | `stale` | > 2 h | dashed outer ring + text "Observed 6 h ago" |
 | `unknown` | no `locationObservedAt` | no marker plotted; row shows "No location reported" |
 
-Thresholds live in one constant and must match `freshnessLabel` in
-`frontend/src/map/markers.js` so the text and the decoration never disagree.
+Thresholds live in one constant, `FRESHNESS_THRESHOLDS_MS`
+(`frontend/src/map/markers.js:51-54`), and the label and the marker ring read
+the same source, so the text and the decoration cannot disagree. Implemented.
 
 ### 3.6 Mode (no hue)
 
 | State | Encoding |
 |---|---|
 | `live` | solid marker, no ring, text badge "Live" |
-| `simulation` | **dashed** outer ring (`--status-delayed` at full strength) + always-visible text badge "Simulated" + a persistent mode banner in the top bar |
+| `simulation` | **dashed** outer ring (`--status-delayed` at full strength) + always-visible text badge "Simulated" per marker and row. A persistent top-bar mode banner is **not** implemented; the marker dash, the list chip and the "Simulated" tooltip currently carry it (gap 30). |
 
 Simulation may reuse the amber hue internally, but the *meaning* is carried by
 the dash pattern and the word. A simulated shipment must still show its own
@@ -296,11 +313,13 @@ Root font size stays 14px (matches the existing app). All sizes in px.
 
 Rules:
 - **No operative text below 11px.** 10px is allowed only for uppercase micro
-  labels. The current app sets 9.5px legend titles and 10.5px metadata
-  (`styles.css:298,565`); raise them.
+  labels. This is enforced: every `--font-micro` use in `styles.css` is paired
+  with `text-transform: uppercase`, and no literal `font-size` remains outside
+  the token block.
 - Numerals are tabular (`font-variant-numeric: tabular-nums`) everywhere a
-  count, duration, coordinate, percentage or timestamp appears — not only in
-  the analytics tile.
+  count, duration, coordinate, percentage or timestamp appears. This is now
+  applied in 15 rules (list count/meta/freshness, detail facts, timeline,
+  filters summary, analytics, footer), not only the analytics tile.
 - Monospace (`ui-monospace`) is for references, IDs and coordinates only.
 - Font stack stays the system UI stack (`'Segoe UI', system-ui, …`); no web font
   is added without a reason in the report (bundle weight vs. gain).
@@ -309,7 +328,8 @@ Rules:
 
 **Spacing** (px, 4px base): `2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48`.
 Use 2/4 inside a control, 6/8 between related items, 12/16 inside a panel,
-20/24 between panels. Existing code uses 6/8/10/12/16 — 10 is retired.
+20/24 between panels. 10 is retired; a handful of `padding: … 10px` declarations
+remain (gaps 29).
 
 **Layout metrics** (derived from the current app, `styles.css:139-145`):
 - Workspace columns: `300px | minmax(0,1fr) | 320px`; 12px gutters.
@@ -327,12 +347,20 @@ except circles.
 **Elevation** (`box-shadow`):
 - `--elevation-0`: none — every in-flow surface (list, detail, filters,
   analytics, charts, tables).
-- `--elevation-1`: `0 1px 2px rgba(0,0,0,.40)` — sticky bars, popovers.
+- `--elevation-1`: `0 1px 2px rgba(0,0,0,.40)` — top bar, session bar,
+  popovers.
 - `--elevation-2`: `0 8px 24px rgba(0,0,0,.50)` — only map overlays
   (legend, selected/cluster panel, tooltip) and the modal.
 
-Rule: if an element is not floating above the map or a modal, it gets
-`--elevation-0`.
+Rule: a surface gets elevation only if it floats above the map, is a modal, or
+is the sticky top/session bar that separates chrome from data. Everything else
+is `--elevation-0`.
+
+Implementation state (2026-12-05): legend, map panel and tooltip use
+`--elevation-2` (`styles.css:565,648,785`); the top bar and session bar use
+`--elevation-1` (`:125,1311`); list, detail, create, filters and analytics use
+`--elevation-0` (`:262,1162,1267,1415`). The login card — the one true modal —
+uses `--elevation-2` (`:1361`) on a `100vh` scrim, which is correct.
 
 ## 6. Icons and symbols
 
@@ -341,16 +369,16 @@ Rule: if an element is not floating above the map or a modal, it gets
 - If an SVG icon set is added, it must be 16px, 1.5px stroke, `currentColor`,
   and licensed. Record the dependency and licence in the report.
 - Never use emoji. Never use a glyph as the only label for an action.
-- `×` for close is acceptable only with `aria-label` (already present,
-  `MapView.jsx:337-342`).
+- `×` for close is acceptable only with `aria-label` (present,
+  `MapView.jsx` cluster/selected overlay close buttons).
 
 ## 7. Data visualisation
 
 **Hard rule: charts never displace the map.** The map is the primary canvas
 (`PROJECT.md` §4, `MAP_UX.md` §1). Analytics is a bounded region *below* the
-workspace, collapsible, with `max-height` fixed so a wide chart cannot push the
-map off-screen. On screens under 1100px the analytics region scrolls into view
-only when requested.
+workspace with `max-height: 260px` on its body and a Hide/Show control
+(`AnalyticsPanel.jsx:58-66,105`; `styles.css:1432-1435`), so a wide chart cannot
+push the map off-screen. This is implemented.
 
 Chart anatomy (each chart must have all of these, per Carbon's chart-anatomy
 guidance):
@@ -372,22 +400,25 @@ Rules:
 - Empty series → explicit sentence ("No live shipments in this range"), not an
   empty axis. Already present.
 - Loading → skeleton bars of the real height, not a centred spinner and not a
-  layout collapse.
+  layout collapse. Implemented (`analytics__skeleton`).
 - Stale → keep the last numbers, dim the frame, show the timestamp; do **not**
-  recolour the data.
+  recolour the data. Implemented (`analytics--stale`, `analytics__stale-note`).
 - Error → inline message plus a retry control; keep the last good numbers
-  visible and labelled as last known.
+  visible and labelled as last known. Implemented
+  (`AnalyticsPanel.jsx:92-97`).
 - Every chart needs a table or text alternative for screen readers
-  (`NFR-ACC-01`, `FR-MAP-08`).
+  (`NFR-ACC-01`, `FR-MAP-08`). The status chart ships a hidden data table
+  (`AnalyticsPanel.jsx:167-185`); the throughput chart still lacks one — gap 31.
 
 Palette and contrast are in §3.7.
 
 ## 8. Map styling
 
 - **Basemap**: dark, low-saturation, low-contrast so shipment markers dominate.
-  OpenFreeMap `liberty` is not a dark style; apply a single wrapper filter on
-  the vector canvas (`filter: saturate(.65) brightness(.8) contrast(.95)`) and
-  verify labels stay legible. Raster fallback uses the same wrapper.
+  Implemented as one wrapper filter,
+  `filter: saturate(0.65) brightness(0.8) contrast(0.95)` on
+  `.map__basemap` (`styles.css:548`), applied to both the vector canvas and the
+  raster fallback because the class sits on the map wrapper.
 - Never let the basemap's own colours compete with status hues: avoid red/amber
   roads and POIs; if the provider style cannot be tuned, dim it further rather
   than recolouring markers.
@@ -403,9 +434,12 @@ Palette and contrast are in §3.7.
 - Origin/destination: 5px dashed ring in `--text-secondary`, only when a
   shipment is selected.
 - **Legend** has three separate groups, never merged: Status (glyph+colour+
-  label), Freshness (ring style+text), Mode (dash+text). It must be
-  keyboard-focusable and collapsible; the current legend is
-  `pointer-events: none` and cannot be reached (`styles.css:292`).
+  label), Freshness (ring style+text), Mode (dash+text), plus a Context group
+  for hubs and clusters. Implemented as `<details className="map__legend">`
+  with a focusable `<summary>` (`MapView.jsx:365-393`;
+  `styles.css:551-613`), so it is keyboard-reachable and collapsible. The
+  `pointer-events: none` that made the old legend inert is gone; the only
+  remaining occurrence is the map-picking rule (`styles.css:1698`).
 - Unknown location is never plotted. It appears in the list with "No location
   reported" (`FR-SH-08`).
 
@@ -439,6 +473,10 @@ Derived from the app that exists today (`frontend/src/App.jsx`,
 - No horizontal scroll at 1280px. At 1024px the detail panel drops below.
 - Dense rows, generous *between* sections: density inside a list is a feature;
   crowding the whole page is not.
+- The list is a real `<table>` with a sticky header row, a visually-hidden
+  caption, and sortable Status/Updated columns (`ShipmentList.jsx:26-56`;
+  `styles.css:285-363`). The sort contract and its ARIA defect are covered in
+  gaps 27–28.
 
 ## 10. Motion
 
@@ -448,51 +486,53 @@ Derived from the app that exists today (`frontend/src/App.jsx`,
 - **Animation is never the only signal.** Every state change is also visible
   statically (text, glyph, border, position).
 - `@media (prefers-reduced-motion: reduce)`: disable all transitions and set
-  `animate: false` on Leaflet pan/fit. The current map calls `animate: true`
-  in three places (`MapView.jsx:85,282,421`) with no reduced-motion branch —
-  add one.
+  `animate: false` on Leaflet pan/fit. Implemented: a `reducedMotionRef` reads
+  the media query and every `animate:` option is `!reducedMotionRef.current`
+  (`MapView.jsx:57-68,105,121,308`), with the CSS block at
+  `styles.css:1801`.
 - No looping animation, no pulsing "live" dot (see anti-slop rule 16), no
   entrance animation for panels that already exist on load.
 
 ## 11. Component inventory (migration surface)
 
-Every component below is mapped to the file that implements it **today**. The
-"state gap" column is what must still be built; the work queue lives in
+Every component below is mapped to the file that implements it **today**, as of
+2026-12-05. "Remaining" is what must still be built; the work queue lives in
 [`DESIGN_GAPS.md`](DESIGN_GAPS.md).
 
-| Component | Implemented in | State gap |
+| Component | Implemented in | Remaining |
 |---|---|---|
-| App shell / workspace grid | `frontend/src/App.jsx` + `.app/.workspace` | panel resize, focus order |
-| Top bar | inline in `App.jsx:590-601` | no org name, no mode banner |
-| Readiness badge | `session/SessionBar.jsx`, `health/status.js` | static only, fine for Phase 1 |
-| Session bar | `session/SessionBar.jsx` | no organization switcher (`ADR 0009`) |
-| Login screen | `session/LoginScreen.jsx` | marketing copy, duplicate hint |
-| Filter bar | `map/FilterBar.jsx` | no freshness/exception filter (`FR-MAP-05`) |
-| Shipment list | `map/ShipmentList.jsx` | no column header, no sort, no freshness glyph |
-| Shipment detail | `map/ShipmentDetail.jsx` | no route, no hub hand-off |
-| Timeline | `map/Timeline.jsx` + `map/timeline.js` | no source/received time until `A1.6` |
+| App shell / workspace grid | `frontend/src/App.jsx` + `.app/.workspace` (`styles.css:239-247`) | panel resize; explicit focus order |
+| Top bar | inline in `App.jsx:718-730` + `.topbar` | no org name or mode banner in the bar; the org sits in the session bar and the footer |
+| Readiness badge | `health/status.js` + `.badge` | static by design in Phase 1 |
+| Session bar | `session/SessionBar.jsx` + `session/organizationSwitch.js` | implemented incl. organization switcher; covers gap 15 |
+| Login screen | `session/LoginScreen.jsx` | implemented; one operational hint, no duplicate |
+| Boot / session-check screen | `App.jsx` (`session === undefined`) | none |
+| Filter bar | `map/FilterBar.jsx` + `map/filterQuery.js` | no freshness or exception filter (`FR-MAP-05`) |
+| Create shipment | `map/ShipmentCreate.jsx` + `map/createDraft.js` | **defaults to `live`** (`App.jsx:56`); mode list comes from `session/allowedModes.js` |
+| Shipment list | `map/ShipmentList.jsx` + `map/sort.js` | real `<table>`, sticky header, sortable Status/Updated; ARIA sort defect in gap 27 |
+| Shipment detail | `map/ShipmentDetail.jsx` | no route or hub hand-off (Phase 3) |
+| Timeline | `map/Timeline.jsx` + `map/timeline.js` | shows source, occurred and received time; location label |
 | Audit trail | `map/AuditTrail.jsx` | not paginated |
-| Create shipment | `map/ShipmentCreate.jsx` + `map/createDraft.js` | defaults to **simulation** (`App.jsx:50`) — must default to live |
-| Map canvas | `map/MapView.jsx` | no layer toggle, no reduced-motion |
-| Marker + cluster render | `map/markers.js`, `map/clusters.js` | freshness encoding |
-| Map legend | inline `MapView.jsx:311-329` | three groups, keyboard, collapsible |
-| Map overlay panel | inline `MapView.jsx:331-401` | elevation, focus trap |
-| Tile adapter | `map/tileProvider.js` | dark treatment |
-| Status chip / tone | `styles.css .chip` + `markers.js` | contrast (`--danger`) |
-| Analytics panel | `analytics/AnalyticsPanel.jsx` + `analytics/analytics.js` | loading skeleton, stale/error states |
-| KPI strip | inline `analytics__kpis` | should share borders, not cards |
-| Empty states | inline strings across components | inconsistent tone |
-| **Missing:** organization switcher | — | `ADR 0009`, `FR-ID-02` |
-| **Missing:** hub layer | `hubs={[]}` hard-coded, `App.jsx:652` | `FR-MAP-03` |
-| **Missing:** exception panel | — | `PROJECT.md` §5.10 |
+| Map canvas | `map/MapView.jsx` | layer toggle and reduced motion implemented |
+| Marker + cluster render | `map/markers.js`, `map/clusters.js` | freshness ring + dashed simulation ring implemented |
+| Map legend | `MapView.jsx` `<details>` + `markers.js` `LEGEND_GROUPS` | three groups (Status/Freshness/Mode) plus Context; keyboard-reachable |
+| Map overlay panel | inline `MapView.jsx` | `--elevation-2`; no focus trap |
+| Hub layer | `MapView.jsx` hub markers + `map__layers` toggle, fed by `listHubs()` | implemented with toggle and "Hubs n/a" degraded state |
+| Tile adapter | `map/tileProvider.js` + `.map__basemap` filter | dark treatment implemented |
+| Status chip / tone | `styles.css .chip` + `markers.js` | status tokens per §3.4 |
+| Analytics panel | `analytics/AnalyticsPanel.jsx` + `analytics/analytics.js` | collapsible, skeleton, stale and last-known states; throughput chart lacks a text alternative (gap 31) |
+| KPI strip | `analytics__kpis` | implemented as a flat bordered strip, not cards |
+| Feedback banner | `.feedback` + `role="alert"/"status"` | one pattern; covers gap 21 |
+| Footer | inline `App.jsx:846-853` | shows readiness detail, org, DB check and fetch age |
+| **Missing:** exception panel | — | `PROJECT.md` §5.10; gap 26 |
 | **Missing:** simulation controls | — | Phase 3, do not build now |
 | **Missing:** route polyline | — | Phase 3 |
-| **Missing:** toast / inline feedback | scattered `form-error` | one feedback pattern |
 
 ## 12. Sources consulted
 
-Read on 2026-12-04 while writing this specification. Patterns were extracted;
-no screens, assets or branding were copied.
+Read on 2026-12-04 while writing this specification, and re-checked on
+2026-12-05 for the sortable-table ARIA pattern. Patterns were extracted; no
+screens, assets or branding were copied.
 
 - Linear, *The Linear Method* — https://linear.app/method — restraint in
   chrome, dense-but-quiet product UI.
@@ -519,6 +559,16 @@ no screens, assets or branding were copied.
 - W3C WAI, *Understanding SC 1.4.11 Non-text Contrast* —
   https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html — 3:1 for
   control boundaries, focus indicators and meaningful graphics.
+- W3C WAI-ARIA 1.2, `aria-sort` property —
+  https://www.w3.org/TR/wai-aria-1.2/#aria-sort — "Used in Roles: columnheader,
+  rowheader"; authors SHOULD apply it to only one header per table.
+- W3C WAI-ARIA APG, *Sortable Table Example* and *Table Pattern* —
+  https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/ ,
+  https://www.w3.org/WAI/ARIA/apg/patterns/table/ — `aria-sort` on the `<th>`,
+  header text wrapped in a `<button>`, icons `aria-hidden`.
+- W3C WAI-ARIA APG, *Grid and Table Properties* —
+  https://www.w3.org/WAI/ARIA/apg/practices/grid-and-table-properties/ —
+  caution against `aria-sort` on more than one column.
 - Nielsen Norman Group, *Dashboards: Making Charts and Graphs Easier to
   Understand* — https://www.nngroup.com/articles/dashboards-preattentive/
   — operational vs analytical dashboards; length and 2D position encode

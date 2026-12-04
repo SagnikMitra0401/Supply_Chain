@@ -8,10 +8,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { TILE_PROVIDERS, selectedTileProvider } from './tileProvider.js';
 import { bboxFromBounds } from './filterQuery.js';
 import {
-  LEGEND_ITEMS,
+  LEGEND_GROUPS,
   fitViewForPoints,
   freshnessLabel,
+  freshnessState,
   locationTypeLabel,
+  modeLabel,
   plottablePoints,
   shipmentFocusPoint,
   statusGlyph,
@@ -27,13 +29,15 @@ import {
 
 setWorkerUrl(maplibreWorkerUrl);
 
-const ENDPOINT_COLOR = '#c9d4e0';
+const ENDPOINT_CLASS = 'map-endpoint';
+const DRAFT_CLASS = 'map-draft-point';
 const CLUSTER_MAX_ZOOM = 11;
 
 export default function MapView({
   shipments,
   fitShipments = shipments,
   hubs,
+  hubsAvailable = true,
   selectedId,
   onSelect,
   draft,
@@ -50,8 +54,24 @@ export default function MapView({
   const fitShipmentsRef = useRef(fitShipments);
   const drawRef = useRef(() => {});
   const fittedRef = useRef(false);
+  const reducedMotionRef = useRef(false);
   const [notice, setNotice] = useState(null);
   const [clusterIds, setClusterIds] = useState(null);
+  const [hubsVisible, setHubsVisible] = useState(true);
+
+  // Reduced motion: pans and fits become instant (DESIGN_SYSTEM §10).
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      reducedMotionRef.current = query.matches;
+    };
+    update();
+    query.addEventListener?.('change', update);
+
+    return () => query.removeEventListener?.('change', update);
+  }, []);
 
   useEffect(() => {
     pickRef.current = pickMode ? onMapPick : null;
@@ -82,7 +102,7 @@ export default function MapView({
           member.currentLocation.point[0],
         ]),
       );
-      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 12, animate: true });
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 12, animate: !reducedMotionRef.current });
       setClusterIds(null);
       return;
     }
@@ -98,7 +118,7 @@ export default function MapView({
     if (!fit) return;
 
     setClusterIds(null);
-    applyFit(map, fit, true);
+    applyFit(map, fit, !reducedMotionRef.current);
   }, []);
 
   useEffect(() => {
@@ -217,12 +237,16 @@ export default function MapView({
       const layer = L.layerGroup().addTo(map);
       markerLayerRef.current = layer;
 
-      for (const hub of hubs) {
+      for (const hub of hubsVisible ? hubs : []) {
         const marker = L.marker([hub.point[1], hub.point[0]], {
           icon: divIcon('<span class="hub"></span>'),
           keyboard: false,
         });
-        marker.bindTooltip(hub.name, { direction: 'top', offset: [0, -8], className: 'map__tip' });
+        marker.bindTooltip(`${hub.name} · Hub`, {
+          direction: 'top',
+          offset: [0, -8],
+          className: 'map__tip',
+        });
         marker.addTo(layer);
       }
 
@@ -268,7 +292,7 @@ export default function MapView({
 
     drawRef.current = draw;
     draw();
-  }, [shipments, hubs, selectedId, draft, onSelect, handleClusterClick]);
+  }, [shipments, hubs, selectedId, draft, onSelect, handleClusterClick, hubsVisible]);
 
   // Pan to a newly selected shipment only when the selection itself changes.
   // Depending on the shipment rows here re-centred the map after every viewport
@@ -279,7 +303,11 @@ export default function MapView({
 
     const selected = shipmentsRef.current.find((shipment) => shipment.id === selectedId);
     const point = shipmentFocusPoint(selected);
-    if (point) map.panTo([point.coordinates[1], point.coordinates[0]], { animate: true });
+    if (point) {
+      map.panTo([point.coordinates[1], point.coordinates[0]], {
+        animate: !reducedMotionRef.current,
+      });
+    }
   }, [selectedId]);
 
   const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null;
@@ -287,15 +315,21 @@ export default function MapView({
     ? shipments.filter((shipment) => clusterIds.includes(shipment.id))
     : [];
   const canFit = plottablePoints(fitShipments, []).length > 0;
+  const plottedCount = shipments.filter((shipment) => shipment.currentLocation?.point).length;
 
   return (
-    <div className={pickMode ? 'map map--picking' : 'map'}>
+    <div className={pickMode ? 'map map--picking' : 'map map__basemap'}>
       <div
         ref={containerRef}
         className="map__canvas"
         role="application"
         aria-label="Shipment map"
+        aria-describedby="map-view-summary"
       />
+      <p id="map-view-summary" className="visually-hidden">
+        {plottedCount} shipments plotted in the current view.
+        {selected ? ` Selected shipment ${selected.reference}.` : ' No shipment selected.'}
+      </p>
 
       {canFit ? (
         <button
@@ -308,25 +342,55 @@ export default function MapView({
         </button>
       ) : null}
 
-      <div className="map__legend" aria-label="Map legend">
-        <p className="map__legend-title">Legend</p>
-        <ul className="map__legend-items">
-          {LEGEND_ITEMS.map((item) => (
-            <li key={item.status}>
-              <span className={dotClass(item.tone, item.glyph)} aria-hidden="true" />
-              <span>{item.label}</span>
+      <button
+        type="button"
+        className="map__layers"
+        aria-label="Toggle hubs layer"
+        aria-pressed={hubsVisible && hubsAvailable}
+        disabled={!hubsAvailable}
+        title={
+          hubsAvailable ? 'Show or hide hubs' : 'Hubs are unavailable; the map and list still work'
+        }
+        onClick={() => setHubsVisible((previous) => !previous)}
+      >
+        {hubsAvailable ? (hubsVisible ? 'Hubs on' : 'Hubs off') : 'Hubs n/a'}
+      </button>
+
+      {!hubsAvailable ? (
+        <p className="map__notice" role="status">
+          Hubs are unavailable. Shipments, list and detail still work.
+        </p>
+      ) : null}
+
+      <details className="map__legend" aria-label="Map legend" open>
+        <summary className="map__legend-title">Legend</summary>
+        {LEGEND_GROUPS.map((group) => (
+          <div key={group.id} className="map__legend-group">
+            <p className="map__legend-group-title">{group.title}</p>
+            <ul className="map__legend-items">
+              {group.items.map((item) => (
+                <li key={item.status ?? item.state ?? item.mode}>
+                  <span className={dotClass(itemTone(item), item.glyph)} aria-hidden="true" />
+                  <span>{item.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <div className="map__legend-group">
+          <p className="map__legend-group-title">Context</p>
+          <ul className="map__legend-items">
+            <li>
+              <span className="hub-sample" aria-hidden="true" />
+              <span>Hub (not status)</span>
             </li>
-          ))}
-          <li>
-            <span className={dotClass('warning', 'dashed')} aria-hidden="true" />
-            <span>Simulated</span>
-          </li>
-          <li>
-            <span className="cluster-sample" aria-hidden="true" />
-            <span>Cluster</span>
-          </li>
-        </ul>
-      </div>
+            <li>
+              <span className="cluster-sample" aria-hidden="true" />
+              <span>Cluster</span>
+            </li>
+          </ul>
+        </div>
+      </details>
 
       {clustered.length > 0 ? (
         <section className="map-panel" aria-label="Clustered shipments">
@@ -432,11 +496,22 @@ function dotClass(tone, glyph) {
   }`;
 }
 
+function itemTone(item) {
+  if (item.tone) return item.tone;
+  if (item.mode === 'live') return 'created';
+  return 'cancelled';
+}
+
+// A stale or simulated shipment has to be distinguishable without relying on
+// hue (DESIGN_SYSTEM §3.5, §3.6). Freshness is a ring on the inner dot; mode is
+// a dashed outer ring, so the two can coexist.
 function addShipmentDot(layer, shipment, onSelect, selected = false) {
   const meta = statusMeta(shipment.status);
   const classes = ['ship', `tone-${meta.tone}`];
+  const freshness = freshnessState(shipment.currentLocation?.observedAt);
 
   if (statusGlyph(shipment.status) === 'hollow') classes.push('ship--hollow');
+  if (freshness !== 'fresh') classes.push(`ship--freshness-${freshness}`);
   if (shipment.mode === 'simulation') classes.push('ship--simulated');
   if (selected) classes.push('ship--selected');
 
@@ -447,11 +522,16 @@ function addShipmentDot(layer, shipment, onSelect, selected = false) {
     zIndexOffset: selected ? 1000 : 0,
   });
 
-  marker.bindTooltip(`${shipment.reference} · ${meta.label}`, {
-    direction: 'top',
-    offset: [0, -10],
-    className: 'map__tip',
-  });
+  marker.bindTooltip(
+    `${shipment.reference} · ${meta.label} · ${modeLabel(shipment.mode)} · ${freshnessLabel(
+      shipment.currentLocation?.observedAt,
+    )}`,
+    {
+      direction: 'top',
+      offset: [0, -10],
+      className: 'map__tip',
+    },
+  );
   marker.on('click', () => onSelect(shipment.id));
   marker.addTo(layer);
 }
@@ -490,11 +570,10 @@ function addEndpoint(layer, place, tooltip) {
 
   const marker = L.circleMarker([place.point[1], place.point[0]], {
     radius: 5,
-    color: ENDPOINT_COLOR,
     weight: 1.5,
     dashArray: '2 3',
-    fillColor: '#14181d',
     fillOpacity: 0,
+    className: ENDPOINT_CLASS,
   });
   marker.bindTooltip(tooltip, { direction: 'top', className: 'map__tip' });
   marker.addTo(layer);
@@ -503,10 +582,9 @@ function addEndpoint(layer, place, tooltip) {
 function addDraftPoint(layer, point, tooltip) {
   const marker = L.circleMarker([point.coordinates[1], point.coordinates[0]], {
     radius: 7,
-    color: '#e6eaf0',
     weight: 2,
-    fillColor: '#4a90c2',
     fillOpacity: 0.9,
+    className: DRAFT_CLASS,
   });
   marker.bindTooltip(tooltip, { direction: 'top', className: 'map__tip' });
   marker.addTo(layer);

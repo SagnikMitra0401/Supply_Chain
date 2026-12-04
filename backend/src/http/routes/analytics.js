@@ -14,7 +14,7 @@ import { toOverviewResource, toThroughputResource } from '../resources/analytics
 // Both charts include their mode, carrier, time zone, date range and pipeline
 // name. Simulation is excluded by default: `mode` only becomes `simulation` when
 // the caller asks for it explicitly.
-export function createAnalyticsRouter({ config, db }) {
+export function createAnalyticsRouter({ config, db, rateLimit }) {
   const authStore = createAuthStore(db);
   const analytics = createAnalyticsStore(db);
   const { loadSession, requirePermission } = createSessionMiddleware({
@@ -23,7 +23,7 @@ export function createAnalyticsRouter({ config, db }) {
   });
   const router = Router();
 
-  router.use(loadSession);
+  router.use(loadSession, rateLimit);
 
   router.get('/overview', requirePermission(PERMISSIONS.ANALYTICS_READ), async (req, res) => {
     const organizationId = activeOrganizationId(req);

@@ -51,8 +51,8 @@ test('maps status counts onto labels, tones and shares', () => {
   const rows = statusRows(overview);
 
   expect(rows).toEqual([
-    { status: 'delayed', count: 3, label: 'Delayed', tone: 'warning', share: 3 / 5 },
-    { status: 'in_transit', count: 2, label: 'In transit', tone: 'info', share: 2 / 5 },
+    { status: 'delayed', count: 3, label: 'Delayed', tone: 'delayed', share: 3 / 5 },
+    { status: 'in_transit', count: 2, label: 'In transit', tone: 'in-transit', share: 2 / 5 },
   ]);
   expect(statusCount(overview, 'delayed')).toBe(3);
   expect(statusCount(overview, 'exception')).toBe(0);

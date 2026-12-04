@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { freshnessLabel, locationTypeLabel, statusMeta } from './markers.js';
+import { freshnessLabel, locationTypeLabel, modeLabel, statusMeta } from './markers.js';
 import AuditTrail from './AuditTrail.jsx';
 import Timeline from './Timeline.jsx';
 
@@ -72,7 +72,7 @@ export default function ShipmentDetail({
         </div>
         <div>
           <dt>Mode</dt>
-          <dd>{shipment.mode === 'simulation' ? 'Simulated' : 'Live'}</dd>
+          <dd>{modeLabel(shipment.mode)}</dd>
         </div>
         <div>
           <dt>Carrier</dt>
@@ -112,6 +112,15 @@ export default function ShipmentDetail({
           <dt>Freshness</dt>
           <dd>{freshnessLabel(shipment.currentLocation?.observedAt)}</dd>
         </div>
+        {shipment.currentLocation?.point ? (
+          <div>
+            <dt>Coordinates</dt>
+            <dd>
+              {shipment.currentLocation.point[1].toFixed(4)},{' '}
+              {shipment.currentLocation.point[0].toFixed(4)}
+            </dd>
+          </div>
+        ) : null}
       </dl>
 
       {!shipment.currentLocation?.point ? (
@@ -175,7 +184,9 @@ export default function ShipmentDetail({
           <h3 className="detail__section">Assign carrier</h3>
 
           {carriersError ? (
-            <p className="form-error">{carriersError}</p>
+            <p className="feedback feedback--error feedback--inline" role="alert">
+              {carriersError}
+            </p>
           ) : carriers.length === 0 ? (
             <p className="detail__empty">No carriers exist in this organization yet.</p>
           ) : (
@@ -230,13 +241,13 @@ export default function ShipmentDetail({
           ) : null}
 
           {carrierAdmin?.error ? (
-            <p className="form-error" role="alert">
+            <p className="feedback feedback--error feedback--inline" role="alert">
               {carrierAdmin.error}
             </p>
           ) : null}
 
           {error ? (
-            <p className="form-error" role="alert">
+            <p className="feedback feedback--error feedback--inline" role="alert">
               {error}
             </p>
           ) : null}

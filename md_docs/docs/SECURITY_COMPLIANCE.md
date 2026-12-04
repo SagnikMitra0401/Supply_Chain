@@ -72,6 +72,7 @@ Controls:
 Audit at least:
 - Login failures and privileged authentication events.
 - Role and membership changes.
+- Active-organization switches (`organization.active_changed`, resource type `organization`).
 - Shipment creation, reassignment, rerouting and exception resolution.
 - Integration credential changes.
 - Simulation start/stop and destructive reset.

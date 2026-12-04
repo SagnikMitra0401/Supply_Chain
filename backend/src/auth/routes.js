@@ -5,18 +5,20 @@ import { HttpError, invalidCredentials } from './httpError.js';
 import { createSessionMiddleware } from './middleware.js';
 import { createRateLimiter } from './rateLimit.js';
 import { createAuthStore } from './store.js';
+import { createAuditStore } from '../store/audit.js';
 import { verifyAgainstDummy, verifyPassword } from './password.js';
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 10;
 
-export function createAuthRouter({ config, db }) {
+export function createAuthRouter({ config, db, rateLimit }) {
   const store = createAuthStore(db);
+  const audit = createAuditStore(db);
   const router = Router();
   const loginLimiter = createRateLimiter({ windowMs: LOGIN_WINDOW_MS, max: LOGIN_MAX_ATTEMPTS });
   const { loadSession, requireAuth } = createSessionMiddleware({ store, config });
 
-  router.use(loadSession);
+  router.use(loadSession, rateLimit);
 
   router.post('/login', requireAllowedOrigin(config), async (req, res) => {
     const email = normalizeEmail(req.body?.email);
@@ -26,20 +28,33 @@ export function createAuthRouter({ config, db }) {
       throw new HttpError(400, 'INVALID_REQUEST', 'Email and password are required.');
     }
 
-    const attempt = loginLimiter.hit(email);
+    // Sign-in lockout counts FAILURES only, so a legitimate operator is never
+    // locked out by successful sign-ins (FR-ID-01). `peek` checks the window
+    // without consuming it; only a failed password records a strike.
+    const attempt = loginLimiter.peek(email);
     if (!attempt.allowed) {
       res.setHeader('retry-after', String(attempt.retryAfterSeconds));
-      throw new HttpError(429, 'RATE_LIMITED', 'Too many sign-in attempts. Try again later.');
+      throw new HttpError(429, 'RATE_LIMITED', 'Too many sign-in attempts. Try again later.', {
+        retryAfterSeconds: attempt.retryAfterSeconds,
+      });
     }
 
     const user = await store.findUserByEmail(email);
     if (!user || user.status !== 'active') {
+      // Unknown email still costs a dummy verification so timing does not reveal
+      // account existence, and it counts toward the lockout like a real failure.
+      loginLimiter.hit(email);
       await verifyAgainstDummy(password);
       throw invalidCredentials();
     }
 
     const valid = await verifyPassword(password, user.passwordHash);
-    if (!valid) throw invalidCredentials();
+    if (!valid) {
+      loginLimiter.hit(email);
+      throw invalidCredentials();
+    }
+
+    loginLimiter.reset(email);
 
     const memberships = await store.listMembershipsForUser(user._id);
     const activeOrganizationId = memberships[0]?.organization._id ?? null;
@@ -49,12 +64,12 @@ export function createAuthRouter({ config, db }) {
     });
 
     setSessionCookies(res, config, token, session.csrfToken);
-    res.json(await buildPayload(store, session, user));
+    res.json(await buildPayload({ store, session, user, config }));
   });
 
   router.get('/session', requireAuth, async (req, res) => {
     setCsrfCookie(res, config, req.auth.session.csrfToken);
-    res.json(await buildPayload(store, req.auth.session, req.auth.user));
+    res.json(await buildPayload({ store, session: req.auth.session, user: req.auth.user, config }));
   });
 
   router.post(
@@ -78,8 +93,27 @@ export function createAuthRouter({ config, db }) {
         );
       }
 
+      const previousOrganizationId = req.auth.session.activeOrganizationId
+        ? String(req.auth.session.activeOrganizationId)
+        : null;
       await store.setActiveOrganization(req.auth.session, membership.organizationId);
-      res.json(await buildPayload(store, req.auth.session, req.auth.user));
+
+      // ADR 0009 calls this switch auditable. The entry is scoped to the newly
+      // active organization and names the organization as the resource, so no
+      // shipment id is fabricated.
+      await audit.append({
+        organizationId: membership.organizationId,
+        actorId: req.auth.user._id,
+        action: 'organization.active_changed',
+        resourceType: 'organization',
+        resourceId: membership.organizationId,
+        correlationId: req.requestId,
+        metadata: { previousOrganizationId },
+      });
+
+      res.json(
+        await buildPayload({ store, session: req.auth.session, user: req.auth.user, config }),
+      );
     },
   );
 
@@ -92,7 +126,7 @@ export function createAuthRouter({ config, db }) {
   return router;
 }
 
-async function buildPayload(store, session, user) {
+async function buildPayload({ store, session, user, config }) {
   const memberships = await store.listMembershipsForUser(user._id);
 
   return {
@@ -109,6 +143,9 @@ async function buildPayload(store, session, user) {
       name: organization.name,
       role: membership.role,
     })),
+    // Server-derived data-mode rights. The client never sends this; it only
+    // reads it to hide simulation controls the server would refuse.
+    allowedModes: config?.allowSimulation === false ? ['live'] : ['live', 'simulation'],
     csrfToken: session.csrfToken,
   };
 }

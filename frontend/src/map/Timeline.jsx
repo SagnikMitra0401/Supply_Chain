@@ -1,4 +1,4 @@
-import { actorLabel, eventSummary } from './timeline.js';
+import { actorLabel, eventSummary, receivedLabel, sourceLabel } from './timeline.js';
 
 export default function Timeline({ events, loading, error, emptyNote }) {
   return (
@@ -8,7 +8,11 @@ export default function Timeline({ events, loading, error, emptyNote }) {
       </h3>
 
       {loading ? <p className="detail__empty">Loading timeline…</p> : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? (
+        <p className="feedback feedback--error feedback--inline" role="alert">
+          {error}
+        </p>
+      ) : null}
       {!loading && !error && events.length === 0 ? (
         <p className="detail__empty">{emptyNote}</p>
       ) : null}
@@ -18,8 +22,18 @@ export default function Timeline({ events, loading, error, emptyNote }) {
           <li key={event.id} className="timeline__item">
             <p className="timeline__summary">{eventSummary(event)}</p>
             <p className="timeline__meta">
-              {formatTime(event.occurredAt)} · {actorLabel(event)}
+              {formatTime(event.occurredAt)} · {actorLabel(event)} · {sourceLabel(event)}
             </p>
+            {receivedLabel(event) ? (
+              <p className="timeline__meta timeline__meta--received">{receivedLabel(event)}</p>
+            ) : null}
+            {event.location?.point ? (
+              <p className="timeline__meta">
+                {event.location.type
+                  ? `${event.location.type.replace(/_/g, ' ')} location`
+                  : 'Location recorded'}
+              </p>
+            ) : null}
             {event.note ? <p className="timeline__note">{event.note}</p> : null}
           </li>
         ))}
@@ -29,6 +43,8 @@ export default function Timeline({ events, loading, error, emptyNote }) {
 }
 
 function formatTime(value) {
+  if (!value) return 'Time not recorded';
+
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Time unknown' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? 'Time not recorded' : date.toLocaleString();
 }

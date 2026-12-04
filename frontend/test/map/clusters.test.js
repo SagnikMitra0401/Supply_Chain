@@ -87,7 +87,7 @@ describe('cluster shipments', () => {
 });
 
 describe('cluster breakdown and rings', () => {
-  it('counts members per status, largest first, with labels and colours', () => {
+  it('counts members per status, largest first, with labels and status tones', () => {
     const breakdown = clusterBreakdown([
       shipment('a', KOLKATA, 'delayed'),
       shipment('b', KOLKATA, 'in_transit'),
@@ -95,8 +95,8 @@ describe('cluster breakdown and rings', () => {
     ]);
 
     expect(breakdown).toEqual([
-      { status: 'delayed', count: 2, label: 'Delayed', tone: 'warning' },
-      { status: 'in_transit', count: 1, label: 'In transit', tone: 'info' },
+      { status: 'delayed', count: 2, label: 'Delayed', tone: 'delayed' },
+      { status: 'in_transit', count: 1, label: 'In transit', tone: 'in-transit' },
     ]);
   });
 
@@ -106,12 +106,12 @@ describe('cluster breakdown and rings', () => {
     );
 
     expect(ring.startsWith('conic-gradient(from -90deg, ')).toBe(true);
-    expect(ring).toContain('var(--warning) 0.00% 50.00%');
-    expect(ring).toContain('var(--info) 50.00% 100.00%');
+    expect(ring).toContain('var(--delayed) 0.00% 50.00%');
+    expect(ring).toContain('var(--in-transit) 50.00% 100.00%');
   });
 
-  it('falls back to a neutral ring when nothing is inside', () => {
-    expect(donutBackground([])).toBe('#2b333d');
+  it('falls back to a token when nothing is inside', () => {
+    expect(donutBackground([])).toBe('var(--border-subtle)');
     expect(clusterBreakdown([])).toEqual([]);
   });
 

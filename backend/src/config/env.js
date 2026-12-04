@@ -3,6 +3,10 @@ const NODE_ENVS = ['development', 'test', 'production'];
 const DEFAULT_PORT = 4000;
 const DEFAULT_LOG_LEVEL = 'info';
 const DEFAULT_NODE_ENV = 'development';
+// Generous enough for a normal operator session (and the Playwright suite),
+// while still bounding an abusive client. 600 requests per minute per session.
+const DEFAULT_RATE_WINDOW_SECONDS = 60;
+const DEFAULT_RATE_MAX = 600;
 
 export function loadEnv(source = process.env) {
   const errors = [];
@@ -44,6 +48,23 @@ export function loadEnv(source = process.env) {
     errors.push('ALLOW_SIMULATION must be true or false.');
   }
 
+  const rateLimitWindowSeconds = readInteger(
+    source.RATE_LIMIT_WINDOW_SECONDS,
+    DEFAULT_RATE_WINDOW_SECONDS,
+    {
+      min: 1,
+      max: 3600,
+      name: 'RATE_LIMIT_WINDOW_SECONDS',
+      errors,
+    },
+  );
+  const rateLimitMax = readInteger(source.RATE_LIMIT_MAX, DEFAULT_RATE_MAX, {
+    min: 1,
+    max: 100000,
+    name: 'RATE_LIMIT_MAX',
+    errors,
+  });
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
@@ -57,6 +78,10 @@ export function loadEnv(source = process.env) {
       clientOrigin,
       logLevel,
       allowSimulation: simulationAllowed === true,
+      rateLimit: {
+        windowMs: rateLimitWindowSeconds * 1000,
+        max: rateLimitMax,
+      },
     },
   };
 }
@@ -102,4 +127,15 @@ function readBoolean(value, fallback) {
   if (normalized === 'true') return true;
   if (normalized === 'false') return false;
   return null;
+}
+
+function readInteger(value, fallback, { min, max, name, errors }) {
+  if (value === undefined || String(value).trim() === '') return fallback;
+
+  const parsed = Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    errors.push(`${name} must be an integer between ${min} and ${max}.`);
+    return fallback;
+  }
+  return parsed;
 }

@@ -7,7 +7,7 @@ import { createCarrierStore } from '../../store/carriers.js';
 import { activeOrganizationId } from '../activeOrganization.js';
 import { toCarrierResource } from '../resources/carriers.js';
 
-export function createCarriersRouter({ config, db }) {
+export function createCarriersRouter({ config, db, rateLimit }) {
   const authStore = createAuthStore(db);
   const carriers = createCarrierStore(db);
   const { loadSession, requirePermission } = createSessionMiddleware({
@@ -16,7 +16,7 @@ export function createCarriersRouter({ config, db }) {
   });
   const router = Router();
 
-  router.use(loadSession);
+  router.use(loadSession, rateLimit);
 
   router.get('/', requirePermission(PERMISSIONS.SHIPMENT_READ), async (req, res) => {
     const organizationId = activeOrganizationId(req);

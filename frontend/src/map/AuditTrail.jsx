@@ -8,7 +8,11 @@ export default function AuditTrail({ entries, loading, error }) {
       </h3>
 
       {loading ? <p className="detail__empty">Loading audit records…</p> : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? (
+        <p className="feedback feedback--error feedback--inline" role="alert">
+          {error}
+        </p>
+      ) : null}
       {!loading && !error && entries.length === 0 ? (
         <p className="detail__empty">No audit records for this shipment.</p>
       ) : null}
@@ -29,6 +33,8 @@ export default function AuditTrail({ entries, loading, error }) {
 }
 
 function formatTime(value) {
+  if (!value) return 'Time not recorded';
+
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Time unknown' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? 'Time not recorded' : date.toLocaleString();
 }

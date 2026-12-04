@@ -39,6 +39,11 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run format:check
+      - name: Dependency vulnerability scan
+        run: npm audit --audit-level=high
+      - name: Secret scan
+        run: node scripts/scan-secrets.js ..
+        working-directory: backend
 
   frontend:
     runs-on: ubuntu-latest

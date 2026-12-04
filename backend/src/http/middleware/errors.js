@@ -20,6 +20,10 @@ export function errorHandler(error, req, res, next) {
   const clientFacing = status < 500;
   const exposed = Boolean(error?.expose) && clientFacing;
   const code = exposed && typeof error.code === 'string' ? error.code : defaultCode(clientFacing);
+  const retryAfterSeconds =
+    exposed && Number.isInteger(error.retryAfterSeconds) && error.retryAfterSeconds > 0
+      ? error.retryAfterSeconds
+      : null;
 
   res.status(status).json({
     error: {
@@ -29,6 +33,7 @@ export function errorHandler(error, req, res, next) {
         : clientFacing
           ? 'The request could not be validated.'
           : 'The request could not be processed.',
+      ...(retryAfterSeconds === null ? {} : { retryAfterSeconds }),
       requestId: req.requestId,
     },
   });

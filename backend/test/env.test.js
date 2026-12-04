@@ -93,6 +93,24 @@ test('reads an explicit simulation switch and rejects an unparseable one', () =>
   assert.match(broken.errors.join(' '), /ALLOW_SIMULATION must be true or false/);
 });
 
+test('rate limit defaults are generous and configurable', () => {
+  const defaults = loadEnv(valid);
+  assert.deepEqual(defaults.config.rateLimit, { windowMs: 60000, max: 600 });
+
+  const custom = loadEnv({ ...valid, RATE_LIMIT_MAX: '120', RATE_LIMIT_WINDOW_SECONDS: '30' });
+  assert.deepEqual(custom.config.rateLimit, { windowMs: 30000, max: 120 });
+
+  for (const source of [
+    { RATE_LIMIT_MAX: '0' },
+    { RATE_LIMIT_MAX: 'soon' },
+    { RATE_LIMIT_WINDOW_SECONDS: '0' },
+    { RATE_LIMIT_WINDOW_SECONDS: '9999' },
+  ]) {
+    const invalid = loadEnv({ ...valid, ...source });
+    assert.equal(invalid.ok, false, `expected ${JSON.stringify(source)} to be rejected`);
+  }
+});
+
 test('never echoes configured values in its errors', () => {
   const result = loadEnv({
     ...valid,

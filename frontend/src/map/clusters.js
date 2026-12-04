@@ -84,7 +84,7 @@ export function clusterBreakdown(members = []) {
 // references the tone variables instead of repeating hex values here.
 export function donutBackground(breakdown = []) {
   const total = breakdown.reduce((sum, entry) => sum + entry.count, 0);
-  if (total === 0) return '#2b333d';
+  if (total === 0) return 'var(--border-subtle)';
 
   let cursor = 0;
   const stops = breakdown.map((entry) => {

@@ -9,6 +9,7 @@ import {
   getAnalyticsOverview,
   getAnalyticsThroughput,
   listCarriers,
+  listHubs,
   listMapShipments,
   listShipmentAudit,
   listShipmentEvents,
@@ -16,7 +17,11 @@ import {
   loadSession,
   signIn,
   signOut,
+  switchOrganization,
 } from './api/client.js';
+import { isRateLimited } from './api/rateLimit.js';
+import { clampMode } from './session/allowedModes.js';
+import { switchErrorMessage } from './session/organizationSwitch.js';
 import { toStatusView } from './health/status.js';
 import MapView from './map/MapView.jsx';
 import ShipmentList from './map/ShipmentList.jsx';
@@ -33,6 +38,7 @@ import {
   matchesShipmentFilters,
 } from './map/filterQuery.js';
 import { buildMapList, reconcileSelection } from './map/selection.js';
+import { nextSort, sortShipments } from './map/sort.js';
 import { describeDataFetch } from './health/dataState.js';
 import { buildShipmentPayload, coordinateLabel, pointFromLatLng } from './map/createDraft.js';
 import AnalyticsPanel from './analytics/AnalyticsPanel.jsx';
@@ -85,6 +91,7 @@ export default function App() {
   const [mapError, setMapError] = useState(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [sort, setSort] = useState({ column: 'updated', direction: 'desc' });
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState(null);
   const [createNotice, setCreateNotice] = useState(null);
@@ -94,6 +101,11 @@ export default function App() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsRefreshing, setAnalyticsRefreshing] = useState(false);
   const [analyticsError, setAnalyticsError] = useState(null);
+  const [hubs, setHubs] = useState([]);
+  const [hubsAvailable, setHubsAvailable] = useState(true);
+  const [hubsError, setHubsError] = useState(null);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState(null);
 
   const refreshReadiness = useCallback(async () => {
     setPending(true);
@@ -120,6 +132,26 @@ export default function App() {
     setCarriersError(errorMessage(response));
   }, []);
 
+  const refreshHubs = useCallback(async () => {
+    const response = await listHubs();
+
+    if (response.ok) {
+      setHubs(response.body?.hubs ?? []);
+      setHubsAvailable(true);
+      setHubsError(null);
+      return;
+    }
+
+    // Hubs are context. A failed hub request must never take the map down.
+    setHubs([]);
+    setHubsAvailable(false);
+    setHubsError(
+      isRateLimited(response)
+        ? errorMessage(response)
+        : 'Hubs are unavailable. Shipments, list and detail still work.',
+    );
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -129,7 +161,7 @@ export default function App() {
       if (response.ok) {
         setSession(response.body);
         setSessionError(null);
-        await refreshCarriers();
+        await Promise.all([refreshCarriers(), refreshHubs()]);
         return;
       }
 
@@ -140,10 +172,24 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [refreshCarriers]);
+  }, [refreshCarriers, refreshHubs]);
 
   const query = useMemo(() => buildShipmentQuery(filters), [filters]);
   const mapQuery = useMemo(() => addViewport(query, viewport), [query, viewport]);
+
+  // A session without `allowedModes` is treated as permitting both, so older
+  // payloads keep working. When simulation is server-disabled the filter must
+  // not keep requesting it.
+  useEffect(() => {
+    setFilters((previous) => {
+      const mode = clampMode(previous.mode, session);
+      return mode === previous.mode ? previous : { ...previous, mode };
+    });
+    setForm((previous) => {
+      const mode = clampMode(previous.mode, session);
+      return mode === previous.mode ? previous : { ...previous, mode };
+    });
+  }, [session]);
 
   const activeOrganization =
     session?.organizations?.find(
@@ -368,7 +414,7 @@ export default function App() {
     setForm(EMPTY_FORM);
     setCreateError(null);
     setCreateNotice(null);
-    await refreshCarriers();
+    await Promise.all([refreshCarriers(), refreshHubs()]);
   };
 
   const handleSignOut = async () => {
@@ -413,6 +459,55 @@ export default function App() {
     setForm(EMPTY_FORM);
     setCreateError(null);
     setCreateNotice(null);
+    setSwitchError(null);
+    setSwitching(false);
+    setHubs([]);
+    setHubsAvailable(true);
+    setHubsError(null);
+  };
+
+  const handleSwitchOrganization = async (organizationId) => {
+    if (!organizationId || organizationId === session?.activeOrganizationId) return;
+
+    setSwitching(true);
+    setSwitchError(null);
+
+    const response = await switchOrganization(organizationId);
+    setSwitching(false);
+
+    if (!response.ok) {
+      // 403 means "not a member", which is a refused switch, not a dead session.
+      // The operator stays signed in and keeps their current organization.
+      setSwitchError(
+        switchErrorMessage(response, errorMessage(response)) ||
+          'The organization could not be switched.',
+      );
+      return;
+    }
+
+    setSession(response.body);
+    setSessionError(null);
+    setFilters(EMPTY_FILTERS);
+    setSearchDraft('');
+    setViewport(null);
+    setMapShipments([]);
+    setMapError(null);
+    setMapTruncated(false);
+    setSelectedId(null);
+    setEvents([]);
+    setEventsError(null);
+    setAuditEntries([]);
+    setAuditError(null);
+    setMutationError(null);
+    setDraft(EMPTY_DRAFT);
+    setForm(EMPTY_FORM);
+    setCreateError(null);
+    setCreateNotice(null);
+    setAnalyticsDays(DEFAULT_ANALYTICS_DAYS);
+    setAnalyticsOverview(null);
+    setAnalyticsThroughput(null);
+    setAnalyticsError(null);
+    await Promise.all([refreshCarriers(), refreshHubs(), refreshAnalytics()]);
   };
 
   const handleSelect = useCallback((identity) => {
@@ -427,6 +522,10 @@ export default function App() {
   const handleFilterChange = (patch) => {
     setFilters((previous) => ({ ...previous, ...patch }));
   };
+
+  const handleSort = useCallback((column) => {
+    setSort((previous) => nextSort(previous, column));
+  }, []);
 
   const handleClearFilters = () => {
     setFilters(EMPTY_FILTERS);
@@ -610,6 +709,7 @@ export default function App() {
       : 'No shipments in this organization yet. Create the first one from the map.';
   const pickMode = draft.active && (draft.step === 'origin' || draft.step === 'destination');
   const fetchedLabel = describeDataFetch(fetchedAt);
+  const sortedShipments = sortShipments(shipments, sort);
 
   const mapList = buildMapList(mapShipments, selected);
 
@@ -628,7 +728,13 @@ export default function App() {
         </div>
       </header>
 
-      <SessionBar session={session} error={sessionError} onSignOut={handleSignOut} />
+      <SessionBar
+        session={session}
+        error={switchError ?? sessionError}
+        switching={switching}
+        onSignOut={handleSignOut}
+        onSwitchOrganization={handleSwitchOrganization}
+      />
 
       <FilterBar
         filters={filters}
@@ -636,6 +742,7 @@ export default function App() {
         carriers={carriers}
         matchingCount={shipments.length}
         viewCount={mapShipments.length}
+        session={session}
         onChange={handleFilterChange}
         onSearchChange={setSearchDraft}
         onClear={handleClearFilters}
@@ -648,6 +755,7 @@ export default function App() {
           creating={creating}
           error={createError}
           notice={createNotice}
+          session={session}
           onStart={startCreate}
           onCancel={cancelCreate}
           onFormChange={updateForm}
@@ -656,29 +764,38 @@ export default function App() {
       ) : null}
 
       {mapError ? (
-        <p className="banner banner--warning" role="status">
+        <p className="feedback feedback--warning" role="status">
           {mapError}
         </p>
       ) : null}
 
+      {!mapError && hubsError ? (
+        <p className="feedback feedback--warning" role="status">
+          {hubsError}
+        </p>
+      ) : null}
+
       {!mapError && mapTruncated ? (
-        <p className="banner banner--notice" role="status">
+        <p className="feedback feedback--notice" role="status">
           Showing the first 200 shipments in view. Zoom in to narrow the viewport.
         </p>
       ) : null}
 
       <div className="workspace">
         <ShipmentList
-          shipments={shipments}
+          shipments={sortedShipments}
           selectedId={selectedId}
           onSelect={handleSelect}
           emptyNote={shipmentsError ?? emptyNote}
+          sort={sort}
+          onSort={handleSort}
         />
         <div className="workspace__map">
           <MapView
             shipments={mapList}
             fitShipments={shipments}
-            hubs={[]}
+            hubs={hubs}
+            hubsAvailable={hubsAvailable}
             selectedId={selectedId}
             onSelect={handleSelect}
             draft={draft}

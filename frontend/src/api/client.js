@@ -1,3 +1,5 @@
+import { isRateLimited, rateLimitMessage } from './rateLimit.js';
+
 // Empty by default: the browser calls same-origin paths and the dev proxy (or a
 // deployment rewrite) forwards them to the API (ADR 0008).
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
@@ -27,12 +29,18 @@ async function request(path, { method = 'GET', body } = {}) {
     });
     const payload = response.status === 204 ? null : await response.json().catch(() => null);
 
-    return { ok: response.ok, status: response.status, body: payload };
+    return {
+      ok: response.ok,
+      status: response.status,
+      body: payload,
+      retryAfter: response.headers?.get?.('retry-after') ?? null,
+    };
   } catch (error) {
     return {
       ok: false,
       status: 0,
       body: null,
+      retryAfter: null,
       networkError: error?.name === 'AbortError' ? 'timeout' : 'unreachable',
     };
   } finally {
@@ -46,6 +54,7 @@ export function errorMessage(result) {
     return 'The API did not respond before the request timed out.';
   }
   if (result.networkError) return 'The API could not be reached from this browser.';
+  if (isRateLimited(result)) return rateLimitMessage(result);
   return result.body?.error?.message ?? 'The request could not be completed.';
 }
 
@@ -157,6 +166,41 @@ export async function createShipment(input) {
 
 export async function listCarriers() {
   return request('/api/v1/carriers');
+}
+
+// Hubs are context, not status: they carry a GeoJSON point or nothing at all.
+// A hub without a usable point is dropped from the map rather than placed at a
+// fabricated coordinate (FR-SH-08 applies the same rule to shipments).
+export function normalizeHub(hub) {
+  if (!hub) return null;
+
+  return {
+    ...hub,
+    point: toCoordinatePair(hub.location),
+    status: hub.status ?? 'active',
+  };
+}
+
+export async function listHubs() {
+  const result = await request('/api/v1/hubs');
+  if (!result.ok || !Array.isArray(result.body?.hubs)) return result;
+
+  return {
+    ...result,
+    body: {
+      ...result.body,
+      hubs: result.body.hubs.map(normalizeHub).filter((hub) => hub && hub.point),
+    },
+  };
+}
+
+export async function switchOrganization(organizationId) {
+  const result = await request('/api/v1/auth/session/active-organization', {
+    method: 'POST',
+    body: { organizationId },
+  });
+  if (result.ok) setCsrfToken(result.body?.csrfToken);
+  return result;
 }
 
 export async function createCarrier(name) {

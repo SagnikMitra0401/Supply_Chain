@@ -114,6 +114,94 @@ connection or "live updates" indicator. It shows when the rows were last fetched
 updates are not pushed. `FR-RT-06` (connection state and last update time) is satisfied only when
 a real transport exists.
 
+### 6.3 Findings on status and freshness
+
+Status, freshness and mode are three orthogonal encodings and must never be merged into one colour
+(`DESIGN_SYSTEM.md` §3.4–§3.6). Freshness is windowed to `fresh` (≤ 15 min), `aging` (15 min – 2 h),
+`stale` (> 2 h) and `unknown` (no observation, never plotted); the same thresholds drive the marker
+ring and the list text so the two cannot disagree.
+
+### 6.4 List as the keyboard path
+
+The shipment list is a table with reference, status, freshness, carrier and updated columns,
+sortable by status and update time (`aria-sort` on the active column). It is the complete keyboard
+path to every shipment, including those with no location, because map markers are not individually
+focusable. Selecting a row selects the same shipment for the detail panel and the map.
+
+`aria-sort` belongs on the `<th>` only; the button inside a sortable header never carries it
+(ARIA 1.2 restricts it to `columnheader`/`rowheader`), and the direction glyph is `aria-hidden`.
+
+### 6.4.2 Legend column budget
+
+The legend is a **single column**, not two. Measured in Chrome with the app font stack: the longest
+label, `Unknown (not plotted)`, is 111px wide, while two columns inside a 194px legend left only
+~89px of text per column. That clipped 44px of content (`scrollWidth 236 > clientWidth 192`) and
+added a horizontal scrollbar, hiding exactly the freshness and mode wording `FR-MAP-06` requires.
+
+A single column needs 144px border-box (111 text + 10 dot + 5 gap + 16 padding + 2 border). The
+legend is 168px wide, giving every label full meaning with no abbreviation. Widening the legend was
+rejected: at 1280x720 it was already 34% of the map width, and a wider box would have broken the
+"no more than about a third of the map" rule; one column brought it to 30%.
+
+Labels are capped at 24 characters so they fit the 150px content box at 11px. `legendLabels()` and
+`estimatedLabelWidth()` in `frontend/src/map/markers.js` make that budget testable without layout;
+the unit test is `frontend/test/map/legendBudget.test.js`. A new legend label must pass that test
+before it ships.
+
+### 6.4.1 List column budget
+
+Five columns did not fit the original 300px list panel, so the budget is now explicit:
+
+| List panel width | Columns rendered | Freshness cell |
+|---|---|---|
+| < 326px | Reference, Status, Updated | not rendered |
+| 326–469px | Reference, Status, Freshness, Updated | compact age (`4m`, `3h`, `2d`, `—`) |
+| ≥ 470px | all five, Carrier included | compact age |
+
+Measured need: four headers require ~285px of table width and five require ~385px; the panel
+adds ~26px of chrome. That is why the workspace grid now gives the list
+`clamp(300px, 26vw, 360px)` instead of a fixed 300px — at 1600px the panel is 360px and at 1280px it
+is 333px, both of which fit four headers. Below 1100px the list keeps 300px when the detail panel
+moves underneath.
+
+Reference always gets the largest share (34% narrow, 28% wide) and is elided at the **tail**:
+references share a long prefix, so keeping the tail keeps rows distinguishable. The full value is in
+`title` and in the detail panel. Updated shows a compact stamp (time today, day/month otherwise)
+with the full timestamp in `title`. Freshness uses a compact age token because the full
+"No location reported · Observed 2 h ago" sentence cannot fit any list width; the full sentence is in
+the `title` and the detail panel, so no information is lost.
+
+**Recommendation for the Design stream:** record the list column as `clamp(300px, 26vw, 360px)`, not
+a fixed 300px. `DESIGN_SYSTEM.md` §9 still specifies `300px | … | 320px`; a fixed 300px panel can
+carry at most three readable columns.
+
+### 6.5 Hubs are context, not status
+
+Hubs come from `GET /api/v1/hubs`. They render as neutral square outlines — never a status colour
+or glyph — because a hub is geography, not shipment state (`FR-MAP-03`). The layer is toggleable
+from a labelled control (`aria-label="Toggle hubs layer"`, `aria-pressed` reflects visibility) and
+appears in the legend's separate **Context** group alongside the cluster badge, so the three status,
+freshness and mode groups stay unmerged. A hub without a usable coordinate is not plotted.
+
+Hub loading is non-blocking: if the request fails, including a `429`, the map, list and detail keep
+working and the workspace states that hubs are unavailable. Hubs never gate a shipment action.
+
+### 6.6 Organization scope is explicit
+
+The session bar offers an organization switcher only when the user belongs to more than one
+organization (`ADR 0009`). Switching calls
+`POST /api/v1/auth/session/active-organization` with the CSRF header, then clears filters, search,
+selection, map extent and analytics before refetching — nothing from the previous tenant may
+survive a switch. A `403` is a refused switch, not an expired session: the operator stays signed in,
+keeps their current organization and sees the reason. A `429` shows a retry message and changes
+nothing.
+
+### 6.7 Server-derived simulation rights
+
+`allowedModes` on the session payload decides whether simulation is offered at all. When it is
+`["live"]`, the mode filter and the create form omit the simulation option, and a short hint says
+simulation is disabled for this deployment. A payload without `allowedModes` is treated as
+permitting both, so older clients of the API keep working. The client never sends this field.
 
 ## 7. Simulation UX
 

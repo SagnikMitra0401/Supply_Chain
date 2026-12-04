@@ -7,7 +7,7 @@ import { createShipmentStore } from '../../store/shipments.js';
 import { activeOrganizationId } from '../activeOrganization.js';
 import { toShipmentResource } from '../resources/shipments.js';
 
-export function createMapRouter({ config, db }) {
+export function createMapRouter({ config, db, rateLimit }) {
   const authStore = createAuthStore(db);
   const shipments = createShipmentStore(db);
   const { loadSession, requirePermission } = createSessionMiddleware({
@@ -16,7 +16,7 @@ export function createMapRouter({ config, db }) {
   });
   const router = Router();
 
-  router.use(loadSession);
+  router.use(loadSession, rateLimit);
 
   router.get('/shipments', requirePermission(PERMISSIONS.SHIPMENT_READ), async (req, res) => {
     const organizationId = activeOrganizationId(req);

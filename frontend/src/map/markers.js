@@ -1,10 +1,10 @@
 const STATUS_META = Object.freeze({
-  created: { label: 'Created', tone: 'neutral' },
-  in_transit: { label: 'In transit', tone: 'info' },
-  delayed: { label: 'Delayed', tone: 'warning' },
-  exception: { label: 'Exception', tone: 'danger' },
-  delivered: { label: 'Delivered', tone: 'positive' },
-  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  created: { label: 'Created', tone: 'created' },
+  in_transit: { label: 'In transit', tone: 'in-transit' },
+  delayed: { label: 'Delayed', tone: 'delayed' },
+  exception: { label: 'Exception', tone: 'exception' },
+  delivered: { label: 'Delivered', tone: 'delivered' },
+  cancelled: { label: 'Cancelled', tone: 'cancelled' },
 });
 
 const LOCATION_TYPE_LABELS = Object.freeze({
@@ -28,15 +28,15 @@ const STATUS_GLYPHS = Object.freeze({
 });
 
 export function statusMeta(status) {
-  return STATUS_META[status] ?? { label: 'Unknown status', tone: 'neutral' };
+  return STATUS_META[status] ?? { label: 'Unknown status', tone: 'created' };
 }
 
 export function statusGlyph(status) {
   return STATUS_GLYPHS[status] ?? 'filled';
 }
 
-// Tones, not colours: the palette lives in styles.css (`--neutral`, `--info`,
-// `--warning`, `--danger`, `--positive`) and `.tone-*` maps a tone onto it.
+// Tones, not colours: the palette lives in styles.css (`--status-*`) and
+// `.tone-*` maps a tone onto it. Status hues are used only on status elements.
 export const LEGEND_ITEMS = Object.freeze(
   Object.keys(STATUS_META).map((status) => ({
     status,
@@ -46,8 +46,78 @@ export const LEGEND_ITEMS = Object.freeze(
   })),
 );
 
+// Freshness thresholds live here only, so the text and the marker decoration
+// cannot disagree (DESIGN_SYSTEM §3.5).
+export const FRESHNESS_THRESHOLDS_MS = Object.freeze({
+  aging: 15 * 60 * 1000,
+  stale: 2 * 60 * 60 * 1000,
+});
+
+export const FRESHNESS_ITEMS = Object.freeze([
+  { state: 'fresh', label: 'Fresh (< 15 min)', glyph: 'filled' },
+  { state: 'aging', label: 'Aging (15 min – 2 h)', glyph: 'ring' },
+  { state: 'stale', label: 'Stale (> 2 h)', glyph: 'dashed' },
+  { state: 'unknown', label: 'Unknown (not plotted)', glyph: 'hollow' },
+]);
+
+export const MODE_ITEMS = Object.freeze([
+  { mode: 'live', label: 'Live (solid)', glyph: 'filled' },
+  { mode: 'simulation', label: 'Simulated (dashed)', glyph: 'dashed' },
+]);
+
+// Legend is three separate groups, never merged (FR-MAP-06).
+export const LEGEND_GROUPS = Object.freeze([
+  { id: 'status', title: 'Status', items: LEGEND_ITEMS },
+  { id: 'freshness', title: 'Freshness', items: FRESHNESS_ITEMS },
+  { id: 'mode', title: 'Mode', items: MODE_ITEMS },
+]);
+
+// Context is a fourth group but not a status (hubs are geography).
+export const LEGEND_CONTEXT_ITEMS = Object.freeze([
+  { key: 'hub', label: 'Hub (not status)', sample: 'hub' },
+  { key: 'cluster', label: 'Cluster', sample: 'cluster' },
+]);
+
+// The legend is a single column, so the longest label sets its width. Measured
+// in Chrome with the app font stack at 11px: the 21-character
+// "Unknown (not plotted)" is 111px, i.e. ~5.3px per character. The legend's
+// content box is 150px; the dot and gap take 15px, leaving 135px for text.
+// This budget keeps every label inside that with headroom for a wider
+// substituted font. It exists because jsdom has no layout: the unit test can
+// only check the budget, and a real-browser check (e2e) checks the pixels.
+export const LEGEND_LABEL_MAX_CHARS = 24;
+export const LEGEND_TEXT_BUDGET_PX = 135;
+export const LEGEND_CHAR_PX_ESTIMATE = 5.5;
+
+export function legendLabels() {
+  const labels = [];
+  for (const group of LEGEND_GROUPS) {
+    for (const item of group.items) labels.push(item.label);
+  }
+  for (const item of LEGEND_CONTEXT_ITEMS) labels.push(item.label);
+  return labels;
+}
+
+export function estimatedLabelWidth(label) {
+  return Math.ceil(String(label).length * LEGEND_CHAR_PX_ESTIMATE);
+}
+
 export function locationTypeLabel(locationType) {
   return LOCATION_TYPE_LABELS[locationType] ?? LOCATION_TYPE_LABELS.unknown;
+}
+
+// `fresh` / `aging` / `stale` / `unknown`, matching the legend and the marker
+// ring in styles.css.
+export function freshnessState(observedAt, now = Date.now()) {
+  if (!observedAt) return 'unknown';
+
+  const observed = new Date(observedAt).getTime();
+  if (Number.isNaN(observed)) return 'unknown';
+
+  const age = Math.max(0, now - observed);
+  if (age <= FRESHNESS_THRESHOLDS_MS.aging) return 'fresh';
+  if (age <= FRESHNESS_THRESHOLDS_MS.stale) return 'aging';
+  return 'stale';
 }
 
 export function freshnessLabel(observedAt, now = Date.now()) {
@@ -64,6 +134,10 @@ export function freshnessLabel(observedAt, now = Date.now()) {
   if (hours < 24) return `Observed ${hours} h ago`;
 
   return `Observed ${Math.round(hours / 24)} d ago`;
+}
+
+export function modeLabel(mode) {
+  return mode === 'simulation' ? 'Simulated' : 'Live';
 }
 
 export function shipmentFocusPoint(shipment) {

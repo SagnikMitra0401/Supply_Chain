@@ -1,5 +1,13 @@
 import { statusMeta } from './markers.js';
 
+const SOURCE_LABELS = Object.freeze({
+  carrier: 'Carrier system',
+  gps: 'GPS device',
+  operator: 'Operator',
+  simulation: 'Simulation',
+  system: 'System',
+});
+
 export function eventSummary(event) {
   if (!event) return 'Operational event';
 
@@ -18,6 +26,30 @@ export function eventSummary(event) {
 export function actorLabel(event) {
   if (!event) return 'Unknown actor';
   return event.actorType === 'system' ? 'System' : 'Operator';
+}
+
+// Source type is part of the event contract (FR-SH-06). Missing means the
+// backend did not record one, which is different from "unknown source".
+export function sourceLabel(event) {
+  const source = event?.sourceType;
+  if (!source) return 'Source not recorded';
+  return SOURCE_LABELS[source] ?? String(source);
+}
+
+// Received time is only worth a separate line when ingestion lagged occurrence
+// by more than a minute; otherwise the single timestamp already tells the story.
+export const RECEIVED_LAG_MS = 60 * 1000;
+
+export function receivedLabel(event, lagMs = RECEIVED_LAG_MS) {
+  const occurred = new Date(event?.occurredAt ?? NaN).getTime();
+  const received = new Date(event?.receivedAt ?? NaN).getTime();
+
+  if (!Number.isFinite(received)) return 'Received time not recorded';
+  if (!Number.isFinite(occurred)) return `Received ${new Date(received).toLocaleString()}`;
+
+  if (Math.abs(received - occurred) <= lagMs) return null;
+
+  return `Received ${new Date(received).toLocaleString()} (after occurrence)`;
 }
 
 export function auditSummary(entry) {

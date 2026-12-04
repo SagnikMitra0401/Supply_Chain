@@ -16,7 +16,7 @@ import { toTrackingEventResource } from '../resources/trackingEvents.js';
 
 const LIST_LIMIT = 50;
 
-export function createShipmentsRouter({ config, db }) {
+export function createShipmentsRouter({ config, db, rateLimit }) {
   const authStore = createAuthStore(db);
   const shipments = createShipmentStore(db);
   const { loadSession, requirePermission } = createSessionMiddleware({
@@ -25,7 +25,7 @@ export function createShipmentsRouter({ config, db }) {
   });
   const router = Router();
 
-  router.use(loadSession);
+  router.use(loadSession, rateLimit);
 
   router.get('/', requirePermission(PERMISSIONS.SHIPMENT_READ), async (req, res) => {
     const organizationId = activeOrganizationId(req);

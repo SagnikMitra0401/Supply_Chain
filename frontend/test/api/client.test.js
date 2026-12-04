@@ -3,8 +3,11 @@ import {
   checkReadiness,
   createShipment,
   errorMessage,
+  listHubs,
   listShipments,
+  normalizeHub,
   signIn,
+  switchOrganization,
 } from '../../src/api/client.js';
 
 function jsonResponse(status, body) {
@@ -134,4 +137,65 @@ test('extracts the documented error message', () => {
     }),
   ).toBe('Taken.');
   expect(errorMessage(null)).toMatch(/could not be completed/);
+});
+
+test('turns a 429 into a retry message rather than a raw failure', () => {
+  expect(errorMessage({ status: 429, retryAfter: '20', body: null })).toMatch(
+    /rate limiting.*20 seconds/i,
+  );
+  expect(errorMessage({ status: 429, retryAfter: null, body: null })).toMatch(/rate limiting/i);
+});
+
+test('sends the CSRF header on an organization switch', async () => {
+  const calls = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url, options = {}) => {
+      calls.push({ url, options });
+      if (url.endsWith('/auth/login')) {
+        return jsonResponse(200, { csrfToken: 'csrf-1' });
+      }
+      return jsonResponse(200, { csrfToken: 'csrf-2', activeOrganizationId: 'org-2' });
+    }),
+  );
+
+  await signIn('a@b.test', 'secret');
+  const switched = await switchOrganization('org-2');
+
+  expect(switched.ok).toBe(true);
+  expect(calls[1].url).toBe('/api/v1/auth/session/active-organization');
+  expect(calls[1].options.method).toBe('POST');
+  expect(calls[1].options.headers['x-csrf-token']).toBe('csrf-1');
+  expect(JSON.parse(calls[1].options.body)).toEqual({ organizationId: 'org-2' });
+});
+
+test('normalizes hub locations and drops hubs without a point', () => {
+  const withPoint = normalizeHub({
+    id: 'hub-1',
+    name: 'Kolkata DC',
+    location: { type: 'Point', coordinates: [88.36, 22.57] },
+    status: 'active',
+  });
+  expect(withPoint.point).toEqual([88.36, 22.57]);
+  expect(withPoint.status).toBe('active');
+
+  expect(normalizeHub({ id: 'hub-2', name: 'No point', location: null }).point).toBe(null);
+  expect(normalizeHub({ id: 'hub-3', name: 'Defaults' }).status).toBe('active');
+});
+
+test('listHubs filters out unplottable hubs instead of fabricating a point', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      jsonResponse(200, {
+        hubs: [
+          { id: 'a', name: 'A', location: { type: 'Point', coordinates: [88.36, 22.57] } },
+          { id: 'b', name: 'B', location: null },
+        ],
+      }),
+    ),
+  );
+
+  const result = await listHubs();
+  expect(result.body.hubs.map((hub) => hub.id)).toEqual(['a']);
 });

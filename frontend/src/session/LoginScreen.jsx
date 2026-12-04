@@ -12,7 +12,8 @@ export default function LoginScreen({ readiness, signingIn, error, onSignIn }) {
         <p className="login__eyebrow">Supply Chain Control Tower</p>
         <h1 className="login__title">Sign in</h1>
         <p className="login__hint">
-          Shipment visibility, map operations and lifecycle control for your organization.
+          Shipment visibility and map operations for your organization. Access needs an active
+          organization membership.
         </p>
 
         <form
@@ -50,16 +51,13 @@ export default function LoginScreen({ readiness, signingIn, error, onSignIn }) {
         </form>
 
         {error ? (
-          <p className="form-error" role="alert">
+          <p className="feedback feedback--error" role="alert">
             {error}
           </p>
         ) : null}
 
         <p className="login__status">
           <span className={`badge badge--${view.tone}`}>{view.label}</span>
-        </p>
-        <p className="login__hint">
-          The operations workspace opens after sign-in with an organization membership.
         </p>
       </section>
     </main>

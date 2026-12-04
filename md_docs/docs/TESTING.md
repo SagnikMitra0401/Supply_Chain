@@ -71,16 +71,22 @@ Use k6 or another maintained load-testing tool. Do not run aggressive tests agai
 
 ## 5. Security test checklist
 
-- BOLA/IDOR across every tenant-scoped resource.
+- BOLA/IDOR across every tenant-scoped resource. Covered by
+  `backend/test/security/tenantMatrix.test.js`, one named sub-test per resource
+  (shipments, events, audit, carriers, hubs, map bbox, analytics).
 - Privilege escalation and role boundary tests.
 - Invalid/expired/revoked credentials.
 - CSRF/CORS configuration.
 - NoSQL injection attempts.
-- Rate-limit bypass and brute-force resistance.
+- Rate-limit bypass and brute-force resistance. Covered by
+  `backend/test/http/rateLimit.test.js` (burst rejected, per-session isolation) and the login
+  limiter test in `backend/test/auth/auth-api.test.js`.
+- Response security headers. Covered by `backend/test/http/securityHeaders.test.js`.
 - WebSocket room/subscription authorization.
 - Webhook signature and replay tests.
-- Secret scanning.
-- Dependency vulnerability scanning.
+- Secret scanning. `backend/scripts/scan-secrets.js`, run in CI; unit tested in
+  `backend/test/scripts/scan-secrets.test.js`.
+- Dependency vulnerability scanning. `npm audit --audit-level=high` in CI.
 - Sensitive-data leakage in logs/errors.
 - Export and deletion authorization.
 

@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest';
-import { actorLabel, auditSummary, eventSummary } from '../../src/map/timeline.js';
+import {
+  actorLabel,
+  auditSummary,
+  eventSummary,
+  receivedLabel,
+  sourceLabel,
+} from '../../src/map/timeline.js';
 
 test('describes lifecycle events in operator language', () => {
   expect(eventSummary({ eventType: 'shipment.created' })).toBe('Shipment created');
@@ -44,4 +50,26 @@ test('labels the event actor', () => {
   expect(actorLabel({ actorType: 'user' })).toBe('Operator');
   expect(actorLabel({ actorType: 'system' })).toBe('System');
   expect(actorLabel(null)).toBe('Unknown actor');
+});
+
+test('names the source type, and says when it was not recorded', () => {
+  expect(sourceLabel({ sourceType: 'operator' })).toBe('Operator');
+  expect(sourceLabel({ sourceType: 'carrier' })).toBe('Carrier system');
+  expect(sourceLabel({ sourceType: 'gps' })).toBe('GPS device');
+  expect(sourceLabel({ sourceType: 'simulation' })).toBe('Simulation');
+  expect(sourceLabel({ sourceType: null })).toBe('Source not recorded');
+  expect(sourceLabel(null)).toBe('Source not recorded');
+});
+
+test('only shows received time when ingestion lagged occurrence by over a minute', () => {
+  const occurredAt = '2026-12-04T10:00:00.000Z';
+
+  expect(receivedLabel({ occurredAt, receivedAt: '2026-12-04T10:00:30.000Z' })).toBe(null);
+  expect(receivedLabel({ occurredAt, receivedAt: occurredAt })).toBe(null);
+
+  const lagged = receivedLabel({ occurredAt, receivedAt: '2026-12-04T10:05:00.000Z' });
+  expect(lagged).toMatch(/^Received /);
+  expect(lagged).toMatch(/after occurrence/);
+
+  expect(receivedLabel({ occurredAt, receivedAt: null })).toBe('Received time not recorded');
 });

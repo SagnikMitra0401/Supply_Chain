@@ -3,14 +3,27 @@
 Product, architecture and design documentation is the source of truth and lives in
 [`md_docs/`](md_docs/README.md). Start there before changing code.
 
-## Current state: Phase 1 through M6
+## Current state: Phase 1 through M7, M8 in progress
 
 Authentication and tenancy, shipment/carrier/hub models, the Leaflet + OpenFreeMap map shell,
 map-driven shipment creation, the shipment detail panel with its lifecycle timeline, carrier
-assignment, guarded status transitions and audit records, and filtered and viewport-bounded
-shipment queries exist. A signed-out visitor sees only the sign-in screen; the workspace opens
-after sign-in with an organization membership. Charts, real-time updates and simulation
-controls are not built yet.
+assignment, guarded status transitions and audit records, filtered and viewport-bounded
+shipment queries, and aggregation-backed charts exist. A signed-out visitor sees only the
+sign-in screen; the workspace opens after sign-in with an organization membership.
+
+Charts are backed by named aggregation pipelines (`shipmentCountsByStatus`,
+`shipmentThroughputByDay`) and each response reports its range, timezone, mode and freshness.
+
+Real-time delivery is **not** built: there is no WebSocket in this phase, and the workspace
+says so rather than implying pushed updates. Simulation *controls* are deferred to Phase 3,
+though shipments already carry a `mode` and live views exclude simulation by default.
+
+M8 (hardening and release gate) is the current milestone: security headers, general rate
+limiting, the cross-tenant authorization matrix and CI hardening.
+
+Operational views default to live data. Simulation shipments only appear when the operator
+selects simulation, and the server can disable simulation entirely with `ALLOW_SIMULATION`
+(off by default in production).
 
 ## Local development
 
@@ -32,6 +45,22 @@ npm --prefix frontend run dev
 Open the frontend at <http://localhost:5173>, not `127.0.0.1:5173`: the API allowlists the
 `localhost` origin for browser sign-in and CSRF checks. The Vite dev server proxies `/ready`
 and `/api` to the API so the browser stays same-origin.
+
+## Tests
+
+```bash
+npm --prefix backend test          # node:test; DB-backed tests skip without MONGODB_URI
+npm --prefix frontend test         # Vitest: pure functions plus jsdom component tests
+npm --prefix frontend run build
+```
+
+Database-backed backend tests need `MONGODB_URI` set and only ever write to a database whose
+name ends in `_test`, which they derive from the configured URI. With no URI they are skipped
+rather than failed, so a plain `npm test` runs in seconds.
+
+Live browser click tests live in `e2e/` and drive the real API against a disposable database;
+see [`e2e/README.md`](e2e/README.md). They are not part of the unit suites and are run
+deliberately before a release review.
 
 - `GET /health` — API liveness, no dependencies.
 - `GET /ready` — 200 when MongoDB answers, 503 `degraded` when it does not.
@@ -70,8 +99,9 @@ transactions) and Redis:
 docker compose up -d
 ```
 
-Docker is installed on the development machine, but its daemon was not running during the
-Phase 0 setup, so this path has not been started or verified there yet.
+Docker was not running on the development machine when this repository was set up, so the
+compose path has not been verified there. The checks in this repository were run against an
+Atlas development cluster, which is a replica set and therefore supports transactions.
 
 ### Fallback when Docker is unavailable
 

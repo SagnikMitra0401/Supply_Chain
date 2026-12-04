@@ -1,5 +1,6 @@
 import { statusMeta } from './markers.js';
 import { TIME_WINDOWS, activeFilterCount } from './filterQuery.js';
+import { SIMULATION_DISABLED_HINT, modeOptions } from '../session/allowedModes.js';
 
 const STATUSES = ['created', 'in_transit', 'delayed', 'exception', 'delivered', 'cancelled'];
 
@@ -9,11 +10,14 @@ export default function FilterBar({
   carriers,
   matchingCount,
   viewCount,
+  session,
   onChange,
   onSearchChange,
   onClear,
 }) {
   const count = activeFilterCount(filters);
+  const modes = modeOptions(session);
+  const simulationAvailable = modes.some((option) => option.value === 'simulation');
 
   return (
     <section className="filters" aria-label="Shipment filters">
@@ -51,9 +55,11 @@ export default function FilterBar({
         <label className="field">
           <span>Mode</span>
           <select value={filters.mode} onChange={(event) => onChange({ mode: event.target.value })}>
-            <option value="live">Live</option>
-            <option value="simulation">Simulated</option>
-            <option value="">All modes</option>
+            {modes.map((option) => (
+              <option key={option.value || 'all'} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </label>
 
@@ -85,6 +91,8 @@ export default function FilterBar({
           Clear filters
         </button>
       </div>
+
+      {!simulationAvailable ? <p className="filters__hint">{SIMULATION_DISABLED_HINT}</p> : null}
 
       <p className="filters__summary">
         {matchingCount} matching · {viewCount} in view
