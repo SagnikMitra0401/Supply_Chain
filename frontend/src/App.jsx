@@ -30,12 +30,16 @@ import {
   activeFilterCount,
   addViewport,
   buildShipmentQuery,
+  matchesShipmentFilters,
 } from './map/filterQuery.js';
+import { buildMapList, reconcileSelection } from './map/selection.js';
+import { describeDataFetch } from './health/dataState.js';
 import { buildShipmentPayload, coordinateLabel, pointFromLatLng } from './map/createDraft.js';
 import AnalyticsPanel from './analytics/AnalyticsPanel.jsx';
 import {
   ANALYTICS_REFRESH_MS,
   DEFAULT_ANALYTICS_DAYS,
+  analyticsMode,
   browserTimeZone,
   buildAnalyticsQuery,
 } from './analytics/analytics.js';
@@ -47,7 +51,8 @@ const AUDIT_ROLES = new Set(['org_admin', 'ops_manager']);
 const CARRIER_WRITE_ROLES = new Set(['org_admin', 'ops_manager']);
 const EMPTY_DRAFT = { active: false, step: null, origin: null, destination: null };
 const analyticsTimeZone = browserTimeZone();
-const EMPTY_FORM = { reference: '', mode: 'simulation', expectedDeliveryAt: '' };
+// An operator creates live shipments unless they deliberately choose simulation.
+const EMPTY_FORM = { reference: '', mode: 'live', expectedDeliveryAt: '' };
 
 export default function App() {
   const [readiness, setReadiness] = useState(null);
@@ -58,6 +63,7 @@ export default function App() {
   const [signInError, setSignInError] = useState(null);
   const [shipments, setShipments] = useState([]);
   const [shipmentsError, setShipmentsError] = useState(null);
+  const [fetchedAt, setFetchedAt] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [carriers, setCarriers] = useState([]);
   const [carriersError, setCarriersError] = useState(null);
@@ -81,6 +87,7 @@ export default function App() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState(null);
+  const [createNotice, setCreateNotice] = useState(null);
   const [analyticsDays, setAnalyticsDays] = useState(DEFAULT_ANALYTICS_DAYS);
   const [analyticsOverview, setAnalyticsOverview] = useState(null);
   const [analyticsThroughput, setAnalyticsThroughput] = useState(null);
@@ -169,9 +176,8 @@ export default function App() {
       const rows = response.ok ? (response.body?.shipments ?? []) : [];
       setShipments(rows);
       setShipmentsError(response.ok ? null : errorMessage(response));
-      setSelectedId((previous) =>
-        previous && rows.some((shipment) => shipment.id === previous) ? previous : null,
-      );
+      if (response.ok) setFetchedAt(Date.now());
+      setSelectedId((previous) => reconcileSelection(previous, rows));
     });
 
     return () => {
@@ -272,7 +278,7 @@ export default function App() {
     () =>
       buildAnalyticsQuery({
         days: analyticsDays,
-        mode: filters.mode || 'live',
+        mode: analyticsMode(filters.mode),
         carrierId: filters.carrierId,
         timeZone: analyticsTimeZone,
       }),
@@ -357,9 +363,11 @@ export default function App() {
     setSearchDraft('');
     setViewport(null);
     setSelectedId(null);
+    setFetchedAt(null);
     setDraft(EMPTY_DRAFT);
     setForm(EMPTY_FORM);
     setCreateError(null);
+    setCreateNotice(null);
     await refreshCarriers();
   };
 
@@ -376,6 +384,7 @@ export default function App() {
     setSessionError(null);
     setShipments([]);
     setShipmentsError(null);
+    setFetchedAt(null);
     setCarriers([]);
     setCarriersError(null);
     setCarrierFormError(null);
@@ -403,6 +412,7 @@ export default function App() {
     setDraft(EMPTY_DRAFT);
     setForm(EMPTY_FORM);
     setCreateError(null);
+    setCreateNotice(null);
   };
 
   const handleSelect = useCallback((identity) => {
@@ -427,6 +437,7 @@ export default function App() {
     setDraft({ active: true, step: 'origin', origin: null, destination: null });
     setForm(EMPTY_FORM);
     setCreateError(null);
+    setCreateNotice(null);
   };
 
   const cancelCreate = () => {
@@ -461,6 +472,7 @@ export default function App() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setCreateError(null);
+    setCreateNotice(null);
 
     let payload;
     try {
@@ -485,10 +497,26 @@ export default function App() {
       return;
     }
 
+    const created = response.body;
     setFilters(EMPTY_FILTERS);
     setSearchDraft('');
-    setShipments((previous) => [response.body, ...previous]);
-    setSelectedId(response.body.id);
+    // The list is reset to the default filters, so the new row may not belong in
+    // it: a simulation shipment must not leak into the live operational view
+    // (AGENT_RULES.md §5, FR-SIM-07). Show it only when it matches; otherwise
+    // the next fetch is authoritative.
+    const visible = matchesShipmentFilters(EMPTY_FILTERS, created);
+
+    if (visible) {
+      setShipments((previous) => [created, ...previous.filter((row) => row.id !== created.id)]);
+      setSelectedId(created.id);
+      setCreateNotice(null);
+    } else {
+      setSelectedId(null);
+      setCreateNotice(
+        `Created ${created.reference} as ${created.mode}. It is not shown because the current filters exclude ${created.mode} shipments.`,
+      );
+    }
+
     setDraft(EMPTY_DRAFT);
     setForm(EMPTY_FORM);
     await refreshAnalytics();
@@ -581,9 +609,9 @@ export default function App() {
       ? 'No shipments match these filters.'
       : 'No shipments in this organization yet. Create the first one from the map.';
   const pickMode = draft.active && (draft.step === 'origin' || draft.step === 'destination');
+  const fetchedLabel = describeDataFetch(fetchedAt);
 
-  const markedIds = new Set(mapShipments.map((shipment) => shipment.id));
-  const mapList = [...mapShipments, ...(selected && !markedIds.has(selected.id) ? [selected] : [])];
+  const mapList = buildMapList(mapShipments, selected);
 
   return (
     <div className="app">
@@ -619,6 +647,7 @@ export default function App() {
           form={form}
           creating={creating}
           error={createError}
+          notice={createNotice}
           onStart={startCreate}
           onCancel={cancelCreate}
           onFormChange={updateForm}
@@ -691,7 +720,7 @@ export default function App() {
         refreshing={analyticsRefreshing}
         error={analyticsError}
         days={analyticsDays}
-        mode={filters.mode || 'live'}
+        mode={analyticsMode(filters.mode)}
         timeZone={analyticsTimeZone}
         onRangeChange={setAnalyticsDays}
         onRefresh={refreshAnalytics}
@@ -699,6 +728,7 @@ export default function App() {
 
       <footer className="footer">
         <span>{view.detail}</span>
+        <span className="footer__meta">{fetchedLabel}</span>
         <span className="footer__meta">
           {activeOrganization ? `${activeOrganization.name} · ${activeOrganization.role} · ` : ''}
           Database check: {readiness?.checks?.mongodb?.status === 'ok' ? 'ok' : 'unavailable'}

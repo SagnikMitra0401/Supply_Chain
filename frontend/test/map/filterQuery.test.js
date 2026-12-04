@@ -1,17 +1,36 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
+  DEFAULT_MODE,
   EMPTY_FILTERS,
   TIME_WINDOWS,
   activeFilterCount,
   addViewport,
   bboxFromBounds,
   buildShipmentQuery,
+  matchesShipmentFilters,
+  normalizeReference,
 } from '../../src/map/filterQuery.js';
 
 const NOW = new Date('2026-12-04T12:00:00.000Z').getTime();
 
-test('builds an empty query without filters', () => {
-  expect(buildShipmentQuery(EMPTY_FILTERS, NOW)).toBe('');
+test('defaults to live so simulation is excluded until selected', () => {
+  expect(DEFAULT_MODE).toBe('live');
+  expect(EMPTY_FILTERS.mode).toBe('live');
+
+  const params = new URLSearchParams(buildShipmentQuery(EMPTY_FILTERS, NOW));
+  expect(params.get('mode')).toBe('live');
+  expect(params.has('status')).toBe(false);
+  expect(params.has('updatedAfter')).toBe(false);
+});
+
+test('allows the operator to widen the mode explicitly', () => {
+  const simulation = new URLSearchParams(
+    buildShipmentQuery({ ...EMPTY_FILTERS, mode: 'simulation' }, NOW),
+  );
+  expect(simulation.get('mode')).toBe('simulation');
+
+  const all = new URLSearchParams(buildShipmentQuery({ ...EMPTY_FILTERS, mode: '' }, NOW));
+  expect(all.has('mode')).toBe(false);
 });
 
 test('encodes status, carrier, mode and reference search', () => {
@@ -58,10 +77,18 @@ test('adds a formatted viewport box without dropping filters', () => {
   expect(addViewport('status=delayed', null)).toBe('status=delayed');
 });
 
-test('counts only active filters', () => {
+test('counts only filters that differ from the live default', () => {
   expect(activeFilterCount(EMPTY_FILTERS)).toBe(0);
   expect(activeFilterCount({ ...EMPTY_FILTERS, search: '   ' })).toBe(0);
   expect(activeFilterCount({ ...EMPTY_FILTERS, status: 'delayed', window: 'day' })).toBe(2);
+  expect(activeFilterCount({ ...EMPTY_FILTERS, mode: 'simulation' })).toBe(1);
+  expect(activeFilterCount({ ...EMPTY_FILTERS, mode: '' })).toBe(1);
+});
+
+test('normalizes references the way the server indexes them', () => {
+  expect(normalizeReference('  ab-1  ')).toBe('AB-1');
+  expect(normalizeReference('ab  12')).toBe('AB 12');
+  expect(normalizeReference(null)).toBe('');
 });
 
 test('reads a bbox from Leaflet-like bounds', () => {
@@ -73,4 +100,65 @@ test('reads a bbox from Leaflet-like bounds', () => {
   };
 
   expect(bboxFromBounds(bounds)).toEqual([88.36391, 22.57261, 88.37, 22.58]);
+});
+
+describe('optimistic insert must satisfy the active filters', () => {
+  const created = {
+    id: 'shp-new',
+    reference: 'NEW-1',
+    mode: 'simulation',
+    status: 'created',
+    carrierId: null,
+    updatedAt: new Date(NOW).toISOString(),
+  };
+
+  test('excludes a simulation shipment from the live default', () => {
+    expect(matchesShipmentFilters(EMPTY_FILTERS, created, NOW)).toBe(false);
+  });
+
+  test('includes it once simulation or all modes is selected', () => {
+    expect(matchesShipmentFilters({ ...EMPTY_FILTERS, mode: 'simulation' }, created, NOW)).toBe(
+      true,
+    );
+    expect(matchesShipmentFilters({ ...EMPTY_FILTERS, mode: '' }, created, NOW)).toBe(true);
+  });
+
+  test('includes an equivalent live shipment', () => {
+    expect(matchesShipmentFilters(EMPTY_FILTERS, { ...created, mode: 'live' }, NOW)).toBe(true);
+  });
+
+  test('rejects status, carrier and search mismatches', () => {
+    const live = { ...created, mode: 'live' };
+
+    expect(matchesShipmentFilters({ ...EMPTY_FILTERS, status: 'delayed' }, live, NOW)).toBe(false);
+    expect(
+      matchesShipmentFilters(
+        { ...EMPTY_FILTERS, carrierId: '507f1f77bcf86cd799439011' },
+        live,
+        NOW,
+      ),
+    ).toBe(false);
+    expect(matchesShipmentFilters({ ...EMPTY_FILTERS, search: 'other' }, live, NOW)).toBe(false);
+    expect(matchesShipmentFilters({ ...EMPTY_FILTERS, search: ' new ' }, live, NOW)).toBe(true);
+  });
+
+  test('applies the time window against updatedAt', () => {
+    const live = { ...created, mode: 'live' };
+
+    expect(matchesShipmentFilters({ ...EMPTY_FILTERS, window: 'hour' }, live, NOW)).toBe(true);
+    expect(
+      matchesShipmentFilters(
+        { ...EMPTY_FILTERS, window: 'hour' },
+        { ...live, updatedAt: new Date(NOW - 2 * 60 * 60 * 1000).toISOString() },
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      matchesShipmentFilters(
+        { ...EMPTY_FILTERS, window: 'hour' },
+        { ...live, updatedAt: null },
+        NOW,
+      ),
+    ).toBe(false);
+  });
 });

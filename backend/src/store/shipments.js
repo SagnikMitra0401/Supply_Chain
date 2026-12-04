@@ -25,6 +25,7 @@ export function createShipmentStore(db) {
       occurredAt,
     },
   ) {
+    const receivedAt = new Date();
     await trackingEvents.insertOne(
       {
         organizationId: shipment.organizationId,
@@ -34,7 +35,7 @@ export function createShipmentStore(db) {
         sourceType: 'operator',
         mode: shipment.mode,
         occurredAt,
-        receivedAt: occurredAt,
+        receivedAt,
         sequence: shipment.lastEventSequence,
         fromStatus,
         toStatus,
@@ -111,6 +112,16 @@ export function createShipmentStore(db) {
 
       try {
         return await withTransaction(db, async (session) => {
+          if (fields.carrierId) {
+            const carrier = await carriers.findOne(
+              { _id: fields.carrierId, organizationId: organization },
+              { session },
+            );
+            if (!carrier) {
+              throw new HttpError(404, 'CARRIER_NOT_FOUND', 'Carrier was not found.');
+            }
+          }
+
           const { insertedId } = await shipments.insertOne(document, { session });
           const created = { ...document, _id: insertedId };
 

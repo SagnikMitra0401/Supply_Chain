@@ -17,13 +17,15 @@ jobs:
         ports:
           - 27017:27017
         options: >-
+          --replSet rs0
+          --bind_ip_all
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
     env:
       NODE_ENV: test
-      MONGODB_URI: mongodb://127.0.0.1:27017/supply_chain
+      MONGODB_URI: mongodb://127.0.0.1:27017/supply_chain?replicaSet=rs0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +34,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
+      - name: Initiate replica set and wait for primary
+        run: node scripts/init-ci-replica.js
       - run: npm run lint
       - run: npm test
       - run: npm run format:check

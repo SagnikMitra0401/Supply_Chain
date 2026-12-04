@@ -120,6 +120,41 @@ test('shipment, carrier and hub persistence', { skip: SKIP }, async (t) => {
       assert.equal(simulated.referenceNormalized, 'AB-12');
     });
 
+    await t.test('rejects a carrier that belongs to another organization', async () => {
+      const foreignCarrier = await carriers.create({
+        organizationId: new ObjectId(),
+        input: { name: 'Contoso Carrier' },
+      });
+
+      await assert.rejects(
+        shipments.create({
+          organizationId: orgA,
+          input: { ...baseShipment, reference: 'AB-40', carrierId: foreignCarrier._id },
+        }),
+        (error) => error.status === 404 && error.code === 'CARRIER_NOT_FOUND',
+      );
+
+      assert.equal(
+        await shipments.findByReference({
+          organizationId: orgA,
+          mode: 'live',
+          reference: 'AB-40',
+        }),
+        null,
+        'a rejected creation must not persist the shipment',
+      );
+    });
+
+    await t.test('rejects a carrier identifier that does not exist', async () => {
+      await assert.rejects(
+        shipments.create({
+          organizationId: orgA,
+          input: { ...baseShipment, reference: 'AB-41', carrierId: new ObjectId() },
+        }),
+        (error) => error.status === 404 && error.code === 'CARRIER_NOT_FOUND',
+      );
+    });
+
     await t.test('allows the same reference in another organization', async () => {
       const other = await shipments.create({ organizationId: orgB, input: baseShipment });
 

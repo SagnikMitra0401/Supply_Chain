@@ -1,7 +1,7 @@
 import { loadEnv, describeEnvErrors } from './config/env.js';
 import { createLogger } from './lib/logger.js';
 import { createMongoClient, checkMongoHealth } from './db/mongo.js';
-import { ensureIndexes } from './db/indexes.js';
+import { requireIndexes } from './db/startup.js';
 import { createApp } from './http/app.js';
 
 const result = loadEnv();
@@ -21,34 +21,44 @@ const app = createApp({
   db: mongoClient.db(),
 });
 
-const server = app.listen(config.port, () => {
-  logger.info('api listening', {
-    port: config.port,
-    environment: config.nodeEnv,
+async function start() {
+  // ADR 0010: the unique reference index must exist before the API accepts
+  // writes, so an index failure is a startup failure, not a warning.
+  try {
+    await requireIndexes(mongoClient.db());
+  } catch (error) {
+    logger.error('index setup failed', { code: error.code ?? 'unknown' });
+    await mongoClient.close().catch(() => {});
+    process.exit(1);
+  }
+
+  const server = app.listen(config.port, () => {
+    logger.info('api listening', {
+      port: config.port,
+      environment: config.nodeEnv,
+    });
   });
-});
 
-server.on('error', (error) => {
-  logger.error('api failed to start', { code: error.code });
-  process.exit(1);
-});
-
-ensureIndexes(mongoClient.db()).catch((error) => {
-  logger.warn('index setup failed', { code: error.code ?? 'unknown' });
-});
-
-let shuttingDown = false;
-
-function shutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info('api shutting down', { signal });
-
-  server.close(async () => {
-    await mongoClient.close();
-    process.exit(0);
+  server.on('error', (error) => {
+    logger.error('api failed to start', { code: error.code });
+    process.exit(1);
   });
+
+  let shuttingDown = false;
+
+  function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('api shutting down', { signal });
+
+    server.close(async () => {
+      await mongoClient.close();
+      process.exit(0);
+    });
+  }
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+await start();

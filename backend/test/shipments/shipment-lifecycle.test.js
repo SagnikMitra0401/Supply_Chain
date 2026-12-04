@@ -193,6 +193,15 @@ test('shipment lifecycle, carrier assignment and audit records', { skip: SKIP },
       assert.equal(creation.note, null);
       assert.ok(!Number.isNaN(new Date(creation.occurredAt).getTime()));
 
+      // FR-SH-06: the timeline exposes source, occurrence and ingestion time.
+      assert.equal(creation.sourceType, 'operator');
+      assert.equal(creation.location, null);
+      assert.ok(!Number.isNaN(new Date(creation.receivedAt).getTime()));
+      assert.ok(
+        new Date(creation.receivedAt).getTime() >= new Date(creation.occurredAt).getTime(),
+        'receivedAt must be recorded independently of occurredAt',
+      );
+
       const audits = await auditFor(body.id);
       assert.equal(audits.length, 1);
       assert.equal(audits[0].action, 'shipment.created');
@@ -205,6 +214,11 @@ test('shipment lifecycle, carrier assignment and audit records', { skip: SKIP },
       assert.equal(String(raw.actorId), String(dispatcher._id));
       assert.equal(raw.mode, 'live');
       assert.equal(raw.sourceType, 'operator');
+      assert.notEqual(
+        raw.receivedAt.getTime(),
+        raw.occurredAt.getTime(),
+        'ingestion time must not be collapsed into occurrence time',
+      );
     });
 
     await t.test('returns timeline events only for the owning organization', async () => {

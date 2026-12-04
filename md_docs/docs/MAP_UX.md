@@ -99,6 +99,22 @@ Never animate a carrier-scan location as if it were a continuous GPS trace.
 - Clear selected state and reset view.
 - Display current connection health and data freshness.
 
+### 6.1 Data mode default
+
+The operational map, shipment list and analytics default to `live`. Simulation is included only
+when the operator explicitly selects the simulation mode; "All modes" is a deliberate third
+choice. Selecting a shipment and then widening the mode filter keeps that shipment selected while
+it still matches. If a filter removes the selected shipment, the selection and detail panel clear
+rather than pointing at a row that is no longer present.
+
+### 6.2 Fetch time, not push state
+
+Until the Phase 2 event pipeline and Socket.IO delivery exist, the workspace must not show a
+connection or "live updates" indicator. It shows when the rows were last fetched and states that
+updates are not pushed. `FR-RT-06` (connection state and last update time) is satisfied only when
+a real transport exists.
+
+
 ## 7. Simulation UX
 
 Simulation mode must be visually unmistakable:

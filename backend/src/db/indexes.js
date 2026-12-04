@@ -33,6 +33,7 @@ export async function ensureIndexes(db) {
   await db
     .collection('trackingEvents')
     .createIndex({ organizationId: 1, shipmentId: 1, occurredAt: 1 });
+  await db.collection('trackingEvents').createIndex({ organizationId: 1, receivedAt: 1 });
 
   await db
     .collection('auditLogs')

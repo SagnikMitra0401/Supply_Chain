@@ -6,6 +6,7 @@ import { HttpError } from '../../auth/httpError.js';
 import { PERMISSIONS } from '../../auth/permissions.js';
 import { canTransition, parseStatusChange } from '../../domain/shipmentLifecycle.js';
 import { parseShipmentFilters } from '../../domain/shipmentFilters.js';
+import { assertModeAllowed } from '../../domain/simulationPolicy.js';
 import { parseOptionalText, parseRequiredId } from '../../domain/validation.js';
 import { createShipmentStore } from '../../store/shipments.js';
 import { activeOrganizationId } from '../activeOrganization.js';
@@ -39,9 +40,11 @@ export function createShipmentsRouter({ config, db }) {
     requireCsrf(config),
     async (req, res) => {
       const organizationId = activeOrganizationId(req);
+      const input = req.body;
+      assertModeAllowed({ mode: input?.mode, config });
       const shipment = await shipments.create({
         organizationId,
-        input: req.body,
+        input,
         actorId: req.auth.user._id,
         correlationId: req.requestId,
       });

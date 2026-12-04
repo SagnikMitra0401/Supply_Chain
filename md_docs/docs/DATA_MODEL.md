@@ -85,8 +85,16 @@ Indexes:
 
 Indexes:
 - Unique `{ organizationId: 1, eventId: 1 }`.
+- Unique `{ organizationId: 1, shipmentId: 1, sequence: 1 }`.
 - `{ organizationId: 1, shipmentId: 1, occurredAt: 1 }`.
-- `{ organizationId: 1, processingStatus: 1, receivedAt: 1 }`.
+- `{ organizationId: 1, receivedAt: 1 }` for ingestion-order scans.
+
+Phase 1 operator writes do not set `processingStatus` or `processedAt`: every event is written
+synchronously inside the shipment mutation transaction and is applied immediately, so there is no
+pending/processing state to record yet. The index therefore matches `receivedAt`, the field that
+actually exists. `processingStatus` and `processedAt` belong to the Phase 2 asynchronous pipeline
+and the `{ organizationId: 1, processingStatus: 1, receivedAt: 1 }` index must be added in the same
+change that starts writing those fields.
 
 ### `carriers`
 - `_id`

@@ -5,6 +5,7 @@ export default function ShipmentCreate({
   form,
   creating,
   error,
+  notice = null,
   onStart,
   onCancel,
   onFormChange,
@@ -16,6 +17,11 @@ export default function ShipmentCreate({
         <button type="button" className="create__start" onClick={onStart}>
           New shipment — pick origin and destination on the map
         </button>
+        {notice ? (
+          <p className="banner banner--notice" role="status">
+            {notice}
+          </p>
+        ) : null}
       </section>
     );
   }
@@ -93,6 +99,12 @@ export default function ShipmentCreate({
       {error ? (
         <p className="form-error" role="alert">
           {error}
+        </p>
+      ) : null}
+
+      {!error && notice ? (
+        <p className="banner banner--notice" role="status">
+          {notice}
         </p>
       ) : null}
     </section>

@@ -13,4 +13,26 @@ export default defineConfig({
       '/api': API_TARGET,
     },
   },
+  test: {
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          environment: 'node',
+          include: ['test/**/*.test.js'],
+          exclude: ['test/components/**'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'components',
+          environment: 'jsdom',
+          include: ['test/components/**/*.test.jsx'],
+          setupFiles: ['./test/components/setup.js'],
+        },
+      },
+    ],
+  },
 });

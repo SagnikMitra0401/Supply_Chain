@@ -69,6 +69,28 @@ Integrations:
 
 These are proposed route names, not permission to implement all routes at once. Each endpoint needs request/response schemas and authorization tests.
 
+### Data mode policy
+
+`mode` is a server-derived authorization decision, not a client preference (`AGENT_RULES.md` §5).
+
+- Write operations that accept a `mode` require `shipment.create`. A request cannot obtain
+  simulation or live rights by sending the field alone.
+- `live` writes are always allowed for an authorized actor.
+- `simulation` writes are additionally gated by the deployment setting `ALLOW_SIMULATION`
+  (`backend/src/domain/simulationPolicy.js`). The default is enabled in development and test and
+  disabled in production. A refused simulation write returns `403` with code
+  `SIMULATION_DISABLED` and persists nothing.
+- Reads default to `live`. `mode=simulation` must be requested explicitly; the analytics endpoints
+  already behave this way.
+
+### Tracking event resource
+
+`GET /shipments/:shipmentId/events` returns each event with `occurredAt` (source time),
+`receivedAt` (ingestion time), `sourceType` (`carrier`, `gps`, `operator`, `simulation`) and
+`location` (`{ point, type }` or `null`), alongside the existing `sequence`, `fromStatus`,
+`toStatus`, `note` and `actorType` fields. `receivedAt` is never collapsed into `occurredAt`.
+
+
 ## 3. WebSocket contract
 
 Use Socket.IO rooms only after server-side authorization. Suggested room namespaces:

@@ -72,6 +72,27 @@ test('rejects an invalid port, a non-Mongo URI, a foreign log level and a URL pa
   assert.match(result.errors.join(' '), /LOG_LEVEL must be one of/);
 });
 
+test('defaults simulation to enabled outside production and disabled in production', () => {
+  const dev = loadEnv({ ...valid, NODE_ENV: 'development' });
+  const prod = loadEnv({ ...valid, NODE_ENV: 'production' });
+
+  assert.equal(dev.ok, true);
+  assert.equal(dev.config.allowSimulation, true);
+  assert.equal(prod.ok, true);
+  assert.equal(prod.config.allowSimulation, false);
+});
+
+test('reads an explicit simulation switch and rejects an unparseable one', () => {
+  const off = loadEnv({ ...valid, ALLOW_SIMULATION: 'false' });
+  const on = loadEnv({ ...valid, NODE_ENV: 'production', ALLOW_SIMULATION: 'TRUE' });
+  const broken = loadEnv({ ...valid, ALLOW_SIMULATION: 'sometimes' });
+
+  assert.equal(off.config.allowSimulation, false);
+  assert.equal(on.config.allowSimulation, true);
+  assert.equal(broken.ok, false);
+  assert.match(broken.errors.join(' '), /ALLOW_SIMULATION must be true or false/);
+});
+
 test('never echoes configured values in its errors', () => {
   const result = loadEnv({
     ...valid,

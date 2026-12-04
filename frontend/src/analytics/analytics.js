@@ -10,6 +10,13 @@ export const DEFAULT_ANALYTICS_DAYS = 7;
 export const ANALYTICS_REFRESH_MS = 60000;
 export const STALE_AFTER_MS = 5 * 60000;
 
+// Charts only ever show one mode. Simulation is included only when the operator
+// selected the simulation mode; "all modes" stays live so live reporting is
+// never silently mixed with synthetic data (AGENT_RULES.md §5, FR-SIM-07).
+export function analyticsMode(mode) {
+  return mode === 'simulation' ? 'simulation' : 'live';
+}
+
 // Charts bucket days in the same zone the request asks for; send the browser's
 // zone so the server can label and bucket in local days.
 export function browserTimeZone(fallback = 'UTC') {
@@ -24,7 +31,7 @@ export function browserTimeZone(fallback = 'UTC') {
 export function buildAnalyticsQuery({ days, mode, carrierId = '', timeZone }) {
   const params = new URLSearchParams();
   params.set('days', String(days));
-  params.set('mode', mode || 'live');
+  params.set('mode', analyticsMode(mode));
   params.set('timezone', timeZone || 'UTC');
 
   const carrier = typeof carrierId === 'string' ? carrierId.trim() : '';

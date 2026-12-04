@@ -51,9 +51,9 @@ export default function FilterBar({
         <label className="field">
           <span>Mode</span>
           <select value={filters.mode} onChange={(event) => onChange({ mode: event.target.value })}>
-            <option value="">All modes</option>
             <option value="live">Live</option>
             <option value="simulation">Simulated</option>
+            <option value="">All modes</option>
           </select>
         </label>
 

@@ -5,10 +5,15 @@ export const TIME_WINDOWS = Object.freeze([
   { value: 'week', label: 'Last 7 days' },
 ]);
 
+// Operational views default to live data. Simulation is excluded until the
+// operator explicitly selects it, and "all" is a deliberate third choice
+// (AGENT_RULES.md §5). `mode: ''` means the API applies no mode filter.
+export const DEFAULT_MODE = 'live';
+
 export const EMPTY_FILTERS = Object.freeze({
   status: '',
   carrierId: '',
-  mode: '',
+  mode: DEFAULT_MODE,
   window: 'all',
   search: '',
 });
@@ -18,6 +23,36 @@ const WINDOW_MS = Object.freeze({
   day: 24 * 60 * 60 * 1000,
   week: 7 * 24 * 60 * 60 * 1000,
 });
+
+// Mirrors the server's reference normalization so an optimistic row is compared
+// the same way the API filters it (ADR 0010: trim, collapse spaces, uppercase).
+export function normalizeReference(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+}
+
+// Does one shipment belong in a result set described by `filters`? Used for
+// optimistic inserts, so the list cannot show a row the map query would exclude
+// (FR-MAP-02, FR-SIM-07). Keep in step with the server's buildFilter().
+export function matchesShipmentFilters(filters, shipment, now = Date.now()) {
+  if (!shipment) return false;
+  if (filters.status && shipment.status !== filters.status) return false;
+  if (filters.mode && shipment.mode !== filters.mode) return false;
+  if (filters.carrierId && shipment.carrierId !== filters.carrierId) return false;
+
+  const search = normalizeReference(filters.search);
+  if (search && !normalizeReference(shipment.reference).includes(search)) return false;
+
+  const span = WINDOW_MS[filters.window];
+  if (span) {
+    const updated = new Date(shipment.updatedAt ?? NaN).getTime();
+    if (!Number.isFinite(updated) || updated < now - span) return false;
+  }
+
+  return true;
+}
 
 export function buildShipmentQuery(filters, now = Date.now()) {
   const params = new URLSearchParams();
@@ -56,7 +91,7 @@ export function activeFilterCount(filters) {
   const active = [
     Boolean(filters.status),
     Boolean(filters.carrierId),
-    Boolean(filters.mode),
+    filters.mode !== DEFAULT_MODE,
     Boolean(filters.search.trim()),
     filters.window !== 'all',
   ];

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   ANALYTICS_RANGES,
+  analyticsMode,
   barHeight,
   buildAnalyticsQuery,
   dayLabel,
@@ -37,6 +38,13 @@ test('builds the chart query with range, mode, zone and carrier', () => {
     'days=7&mode=live&timezone=UTC',
   );
   expect(ANALYTICS_RANGES.map((option) => option.days)).toEqual([7, 14, 30]);
+});
+
+test('keeps charts live unless simulation is selected', () => {
+  expect(analyticsMode('simulation')).toBe('simulation');
+  expect(analyticsMode('live')).toBe('live');
+  expect(analyticsMode('')).toBe('live');
+  expect(analyticsMode(undefined)).toBe('live');
 });
 
 test('maps status counts onto labels, tones and shares', () => {

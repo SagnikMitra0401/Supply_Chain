@@ -36,11 +36,29 @@ export function loadEnv(source = process.env) {
     errors.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}.`);
   }
 
+  const simulationAllowed = readBoolean(
+    source.ALLOW_SIMULATION,
+    nodeEnv === 'production' ? false : true,
+  );
+  if (simulationAllowed === null) {
+    errors.push('ALLOW_SIMULATION must be true or false.');
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
 
-  return { ok: true, config: { nodeEnv, port, mongodbUri, clientOrigin, logLevel } };
+  return {
+    ok: true,
+    config: {
+      nodeEnv,
+      port,
+      mongodbUri,
+      clientOrigin,
+      logLevel,
+      allowSimulation: simulationAllowed === true,
+    },
+  };
 }
 
 export function describeEnvErrors(errors) {
@@ -75,4 +93,13 @@ function isBareOrigin(value) {
   } catch {
     return false;
   }
+}
+
+function readBoolean(value, fallback) {
+  if (value === undefined || String(value).trim() === '') return fallback;
+
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === 'true') return true;
+  if (normalized === 'false') return false;
+  return null;
 }
