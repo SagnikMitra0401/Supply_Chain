@@ -26,6 +26,28 @@ async function signIn(page) {
   await expect(page.getByRole('region', { name: 'Shipments' })).toBeVisible();
 }
 
+// The list only renders its table when at least one shipment matches, and this
+// file runs before the workspace spec that creates some. Create one here so the
+// layout assertions never depend on run order or on leftover data.
+async function ensureShipmentExists(page) {
+  const list = page.getByRole('region', { name: 'Shipments' });
+  if (await list.getByRole('table').isVisible().catch(() => false)) return;
+
+  const reference = `E2E-LAYOUT-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+  await page.getByRole('button', { name: /New shipment/ }).click();
+  const map = page.getByLabel('Shipment map');
+  const box = await map.boundingBox();
+  await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.4);
+  await page.mouse.click(box.x + box.width * 0.65, box.y + box.height * 0.65);
+
+  const form = page.getByRole('region', { name: 'Create shipment' });
+  await form.getByLabel('Reference').fill(reference);
+  await form.getByRole('button', { name: 'Create shipment' }).click();
+
+  await expect(list.getByRole('table')).toBeVisible({ timeout: 20000 });
+}
+
 test.describe('design system applied', () => {
   test('legend separates status, freshness and mode', async ({ page }) => {
     await signIn(page);
@@ -84,6 +106,7 @@ test.describe('design system applied', () => {
 
   test('shipment list is a table with sortable headers', async ({ page }) => {
     await signIn(page);
+    await ensureShipmentExists(page);
     const list = page.getByRole('region', { name: 'Shipments' });
     // A real table, not a list of buttons.
     await expect(list.getByRole('table')).toBeVisible();
@@ -99,6 +122,7 @@ test.describe('design system applied', () => {
     // The check measures the *text* rectangles, not the cell boxes: the cells stay
     // adjacent either way, so a cell-box check passes even while text collides.
     await signIn(page);
+    await ensureShipmentExists(page);
 
     const list = page.getByRole('region', { name: 'Shipments' });
     await list.getByRole('table').waitFor();
@@ -194,6 +218,9 @@ test.describe('layout contracts', () => {
   test('map is the largest element at 1280x720 and needs no page scroll', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await signIn(page);
+    // Without rows the list collapses and this test passes vacuously, hiding the
+    // very regression it exists to catch. Populate first.
+    await ensureShipmentExists(page);
 
     const map = page.getByRole('application', { name: 'Shipment map' });
     await expect(map).toBeVisible();
@@ -207,6 +234,16 @@ test.describe('layout contracts', () => {
     // It must fit inside the first screen without scrolling the page.
     expect(mapBox.y).toBeLessThan(viewport.height);
     expect(mapBox.y + mapBox.height).toBeLessThanOrEqual(viewport.height + 1);
+
+    // And the document itself must not scroll vertically.
+    const scrollOverflow = await page.evaluate(
+      () => document.documentElement.scrollHeight - window.innerHeight,
+    );
+    expect(scrollOverflow, 'the page scrolls vertically at 1280x720').toBeLessThanOrEqual(1);
+
+    // All three panels are visible at once.
+    await expect(page.getByRole('region', { name: 'Shipments' })).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Shipment detail' })).toBeVisible();
   });
 
   test('no horizontal overflow at 1440x900', async ({ page }) => {
@@ -220,19 +257,74 @@ test.describe('layout contracts', () => {
 });
 
 test.describe('hubs layer', () => {
-  test('map loads hubs or states they are unavailable, without breaking', async ({ page }) => {
+  test('hubs toggle is reachable and works', async ({ page }) => {
     await signIn(page);
     const map = page.getByRole('application', { name: 'Shipment map' });
     await expect(map).toBeVisible();
 
-    const toggle = page.getByRole('button', { name: /hubs/i }).first();
-    if (await toggle.isVisible().catch(() => false)) {
-      await toggle.click();
-      await map.waitFor({ state: 'visible' });
-    }
+    const toggle = page.getByRole('button', { name: 'Toggle hubs layer' });
+    if ((await toggle.count()) === 0) test.skip(true, 'hubs toggle not rendered');
 
-    // Either way the map still works and the workspace is intact.
-    await expect(page.getByRole('region', { name: 'Shipments' })).toBeVisible();
+    // Regression: the legend grew to a single tall column and covered this
+    // button, so elementFromPoint resolved to legend content instead of the
+    // button and Playwright could not click it.
+    const clickable = await toggle.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const at = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return {
+        reachable: Boolean(at && (at === button || button.contains(at))),
+        onTop: at ? `${at.tagName}.${(at.className ?? '').toString().slice(0, 40)}` : 'none',
+      };
+    });
+
+    expect(clickable.reachable, `hub toggle covered by ${clickable.onTop}`).toBe(true);
+
+    if (await toggle.isEnabled()) {
+      const before = await toggle.getAttribute('aria-pressed');
+      await toggle.click();
+      await expect(toggle).not.toHaveAttribute('aria-pressed', before ?? '');
+      await expect(map).toBeVisible();
+    }
+  });
+
+  test('legend never covers the hub toggle', async ({ page }) => {
+    await signIn(page);
+    const toggle = page.getByRole('button', { name: 'Toggle hubs layer' });
+    if ((await toggle.count()) === 0) test.skip(true, 'hubs toggle not rendered');
+
+    for (const viewport of [
+      { width: 1600, height: 1000 },
+      { width: 1280, height: 720 },
+      { width: 1024, height: 768 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.waitForTimeout(250);
+
+      const overlap = await page.evaluate(() => {
+        const legend = document.querySelector('.map__legend');
+        const button = [...document.querySelectorAll('button')].find((b) =>
+          /toggle hubs layer/i.test(b.getAttribute('aria-label') ?? ''),
+        );
+        if (!legend || !button) return { error: 'legend or toggle missing' };
+
+        const a = legend.getBoundingClientRect();
+        const b = button.getBoundingClientRect();
+        const intersects =
+          a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+        return {
+          intersects,
+          legend: [Math.round(a.x), Math.round(a.y), Math.round(a.width), Math.round(a.height)],
+          toggle: [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)],
+        };
+      });
+
+      expect(overlap.error, `at ${viewport.width}`).toBeUndefined();
+      expect(
+        overlap.intersects,
+        `legend ${JSON.stringify(overlap.legend)} covers toggle ${JSON.stringify(overlap.toggle)} at ${viewport.width}x${viewport.height}`,
+      ).toBe(false);
+    }
   });
 });
 

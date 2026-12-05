@@ -89,6 +89,33 @@ export const LEGEND_LABEL_MAX_CHARS = 24;
 export const LEGEND_TEXT_BUDGET_PX = 135;
 export const LEGEND_CHAR_PX_ESTIMATE = 5.5;
 
+// The legend and the map controls share the top-left of the map: the Fit/Hubs
+// buttons sit in a strip at the top, the legend is anchored to the bottom and
+// grows upward. If the legend is allowed to grow tall enough it covers the
+// buttons and steals their clicks (Playwright reported `<li>` from the legend
+// subtree intercepting pointer events). The fix caps the legend so it stops
+// --map-control-gap below the strip. jsdom has no layout, so this mirrors the
+// CSS custom properties by value and a unit test keeps the two in sync; the
+// pixel proof runs in the browser (e2e/tests/batch2.spec.js).
+export const LEGEND_CONTROL_ZONE = Object.freeze({
+  controlTopPx: 72,
+  controlHeightPx: 26,
+  controlGapPx: 8,
+  legendInsetPx: 24,
+});
+
+// Everything the control strip plus the bottom inset take from the map height.
+// The legend's max-height is mapHeight - legendControlZonePx(mapHeight).
+export const LEGEND_CONTROL_ZONE_PX =
+  LEGEND_CONTROL_ZONE.controlTopPx +
+  LEGEND_CONTROL_ZONE.controlHeightPx +
+  LEGEND_CONTROL_ZONE.controlGapPx +
+  LEGEND_CONTROL_ZONE.legendInsetPx;
+
+export function legendMaxHeight(mapHeight) {
+  return Math.max(0, mapHeight - LEGEND_CONTROL_ZONE_PX);
+}
+
 export function legendLabels() {
   const labels = [];
   for (const group of LEGEND_GROUPS) {

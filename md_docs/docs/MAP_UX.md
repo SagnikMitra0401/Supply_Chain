@@ -148,6 +148,70 @@ Labels are capped at 24 characters so they fit the 150px content box at 11px. `l
 the unit test is `frontend/test/map/legendBudget.test.js`. A new legend label must pass that test
 before it ships.
 
+### 6.4.3 Legend never covers the map controls
+
+The legend is anchored to the bottom-left and grows upward (it is single-column
+for the width reason above). The Fit and Hubs buttons sit in a strip at the top
+of the same column (`top: 72px`, `26px` tall). Once the legend grew tall enough
+— which happens when the map is short, e.g. an empty result list — its top edge
+crossed the strip, so `elementFromPoint` at the centre of the hubs toggle
+resolved to legend content and the toggle could not be clicked.
+
+The fix caps the legend instead of reordering the UI, because a height cap is
+the smallest change that keeps the legend single-column, keeps the buttons where
+operators already look for map controls, and touches no semantics. The cap is
+`map height − (control top 72 + control height 26 + gap 8 + bottom inset 24)`,
+so the legend always stops 8px below the strip and keeps `overflow-y: auto` for
+the rare short map. The four values are the CSS custom properties
+`--map-control-top`, `--map-control-height`, `--map-control-gap` and
+`--map-legend-inset`; the controls and the legend both read them.
+
+jsdom has no layout, so the rule lives twice by value: `LEGEND_CONTROL_ZONE` /
+`legendMaxHeight()` in `frontend/src/map/markers.js`, and the CSS tokens.
+`frontend/test/map/legendControlZone.test.js` parses the tokens out of
+`styles.css` and fails if they drift from the JavaScript constant, so a future
+edit to either side cannot silently reopen the collision. The pixel proof
+(no rectangle intersection, `elementFromPoint` resolves to the button, and
+`scrollWidth <= clientWidth`) is `e2e/tests/batch2.spec.js` ›
+"legend never covers the hub toggle".
+
+### 6.4.4 The shell fits the viewport
+
+At 1280x720 the page used to scroll: the map's bottom edge sat at y=942 while
+the viewport is 720 tall. The cause was not one oversized block but the absence
+of a definite shell height. `.app` set `min-height: 100vh` only, so the workspace
+row's `flex: 1` had nothing to divide; the row was sized by its tallest child
+(the shipment table), the map inherited that height through `height: 100%`, and
+the analytics panel then stacked below it. A longer result list made the whole
+page taller.
+
+The shell is now a viewport-height flex column: `html`, `body` and `#root` are
+`height: 100%`, `.app` is `height: 100dvh` with `overflow: hidden`, the workspace
+row is `flex: 4 1 0` with `min-height: 0` and `grid-template-rows: minmax(0, 1fr)`,
+and the analytics panel is `flex: 1 1 0` with its own scroll. Nothing uses
+`calc(100vh - Npx)`.
+
+Measured after the change (real Chrome, 1280x720 / 1024x768 / 1440x900 /
+1600x1000): `scrollHeight` equals `innerHeight` at all four sizes, the map is the
+largest element, and the list scrolls internally with 27 rows loaded.
+
+Two details matter and are easy to lose:
+
+- The list, detail and analytics panels are `position: relative`. Their
+  `.visually-hidden` screen-reader tables and spans are `position: absolute`;
+  without a positioned ancestor they resolve against the viewport and their
+  overflow counts toward the page scroll height even though they are clipped.
+  That alone left 71px of phantom scroll.
+- Below 760px the panels stack into one column, which cannot stay readable
+  inside one viewport height. The `.app` there returns to `height: auto` and
+  `overflow: visible` so the page scrolls again instead of clipping the stack.
+
+`frontend/test/map/shellLayout.test.js` asserts the rules that make this hold
+(definite shell height, constrained row, bounded analytics, positioned panels,
+no `calc(100vh - Npx)`) because jsdom has no layout. The pixel proof is
+`e2e/tests/batch2.spec.js` › "map is the largest element at 1280x720 and needs no
+page scroll".
+
 ### 6.4.1 List column budget
 
 Five columns did not fit the original 300px list panel, so the budget is now explicit:

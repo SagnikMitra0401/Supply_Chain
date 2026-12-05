@@ -85,6 +85,18 @@
   --focus-ring: 2px solid var(--border-focus);
   --focus-offset: 2px;
 
+  /* Map control strip geometry. The Fit/Hubs row sits at --map-control-top and
+     is --map-control-height tall; the bottom-anchored legend must start at least
+     --map-control-gap below it and keeps --map-legend-inset from the map's
+     bottom edge. These four tokens are summed into the legend's max-height so
+     the panel can never grow up into the controls (MAP_UX §6.4.3). The values
+     are mirrored by LEGEND_CONTROL_ZONE in src/map/markers.js and a unit test
+     fails if the two drift apart. */
+  --map-control-top: 72px;
+  --map-control-height: 26px;
+  --map-control-gap: 8px;
+  --map-legend-inset: 24px;
+
   font-family:
     'Segoe UI',
     system-ui,
@@ -97,6 +109,12 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -106,11 +124,20 @@ body {
 
 /* ---------- Shell ---------- */
 
+/* The shell is exactly one viewport tall and a flex column, so the workspace
+   row can take the leftover space instead of being sized by its tallest child
+   (the shipment list). Before this, `.app` only had `min-height: 100vh`, so
+   `flex: 1` on the workspace had no definite height to divide and the map grew
+   to the list's height; the analytics panel then pushed the page past the
+   viewport at 1280x720. `100dvh` tracks the real visual viewport on mobile
+   browsers (MAP_UX §6.4.4). */
 .app {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
   padding: 16px 18px 12px;
 }
 
@@ -244,18 +271,31 @@ body {
      The design specification's 300px figure predates the table (MAP_UX §6.4.1). */
   grid-template-columns: clamp(300px, 26vw, 360px) minmax(0, 1fr) 320px;
   gap: 12px;
-  flex: 1;
+  /* Take four shares of the leftover height to the analytics panel's one, so
+     the map stays the dominant element at every supported viewport. `flex: 4 1 0`
+     plus `min-height: 0` lets the row shrink below its contents (the list
+     scrolls internally) instead of stretching the page. */
+  flex: 4 1 0;
   min-height: 0;
+  overflow: hidden;
+  /* One row that is exactly the container height, not its tallest child. `auto`
+     rows would size to the table's content and push the page taller. */
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .workspace__map {
   display: flex;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .list,
 .detail {
+  /* Positioned so absolutely positioned descendants (the `.visually-hidden`
+     screen-reader spans) are contained and clipped here rather than escaping to
+     the viewport's containing block and inflating the page scroll height. */
+  position: relative;
   background: var(--surface-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel);
@@ -610,7 +650,10 @@ body {
   position: relative;
   flex: 1;
   height: 100%;
-  min-height: 320px;
+  /* The shell now gives the map a definite height, so this floor only guards a
+     degenerate height; it must stay small enough not to overflow 720px tall
+     viewports alongside the chrome above it (MAP_UX §6.4.4). */
+  min-height: 0;
   min-width: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel);
@@ -640,10 +683,19 @@ body {
 .map__legend {
   position: absolute;
   left: 8px;
-  bottom: 24px;
+  bottom: var(--map-legend-inset);
   z-index: 500;
   width: 168px;
-  max-height: calc(100% - 48px);
+  /* Keep the panel below the Fit/Hubs control row. The control strip occupies
+     --map-control-top + --map-control-height from the top; the legend leaves
+     --map-control-gap below it and --map-legend-inset above the map's bottom
+     edge, so its max-height is the map height minus all four. A taller cap let
+     the legend grow up over the buttons and intercept their clicks, so the hubs
+     toggle could not be pressed (MAP_UX §6.4.3). */
+  max-height: calc(
+    100% - var(--map-control-top) - var(--map-control-height) - var(--map-control-gap) -
+      var(--map-legend-inset)
+  );
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--overlay-surface);
@@ -992,10 +1044,10 @@ body {
 
 .map__fit {
   position: absolute;
-  top: 72px;
+  top: var(--map-control-top);
   left: 8px;
   z-index: 500;
-  height: 26px;
+  height: var(--map-control-height);
   padding: 0 6px;
   background: var(--overlay-surface);
   border: 1px solid var(--border-strong);
@@ -1015,10 +1067,10 @@ body {
 
 .map__layers {
   position: absolute;
-  top: 72px;
+  top: var(--map-control-top);
   left: 52px;
   z-index: 500;
-  height: 26px;
+  height: var(--map-control-height);
   padding: 0 6px;
   background: var(--overlay-surface);
   border: 1px solid var(--border-strong);
@@ -1499,6 +1551,10 @@ body {
 /* ---------- Analytics ---------- */
 
 .analytics {
+  /* Positioned so the absolutely positioned `.visually-hidden` data table is
+     contained here and clipped by this panel's overflow, instead of escaping to
+     the viewport's containing block and adding height to the page scroll. */
+  position: relative;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel);
   background: var(--surface-2);
@@ -1506,6 +1562,13 @@ body {
   display: grid;
   gap: 8px;
   box-shadow: var(--elevation-0);
+  /* Charts are secondary to the map (DESIGN_SYSTEM §9 "charts never displace the
+     map"). The workspace row claims three shares of the leftover height to this
+     panel's one, so the map stays dominant and this panel scrolls internally
+     instead of growing the page. */
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .analytics--stale {
@@ -1849,24 +1912,36 @@ body {
 @media (max-width: 1100px) {
   .workspace {
     /* Below 1100px the detail panel moves underneath, so the list can keep
-       enough width for four headers instead of dropping to 260px. */
+       enough width for four headers instead of dropping to 260px. The rows are
+       explicit so the detail row is a bounded share, not sized by its content:
+       1 : 0.4 keeps the map the largest panel and everything on one screen. */
     grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 0.4fr);
   }
 
   .detail {
     grid-column: 1 / -1;
-    height: auto;
+    height: 100%;
     max-height: 320px;
   }
 }
 
 @media (max-width: 760px) {
+  /* Below 760px the panels stack into one column, which cannot fit a viewport
+     height while staying readable. Let the page scroll again instead of clipping
+     the stack inside the fixed shell. */
   .app {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
     padding: 12px;
   }
 
   .workspace {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    flex: none;
+    overflow: visible;
   }
 
   .list {
@@ -1874,6 +1949,10 @@ body {
   }
 
   .map {
+    /* `flex: none` stops the map stretching, and its only child is absolutely
+       positioned, so without an explicit width the box collapses to its 2px of
+       borders. */
+    width: 100%;
     height: 60vh;
     flex: none;
   }
