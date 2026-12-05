@@ -83,8 +83,8 @@ deliberately before a release review.
   the change on the timeline.
 
 Shipment mutations write the shipment, its timeline event and the audit record in one MongoDB
-transaction, so a replica-set deployment is required (Atlas, or the local `docker compose`
-setup).
+transaction, so a replica-set deployment is required. This repository uses an Atlas development
+cluster, which is a replica set; Docker Compose is an equivalent local alternative (see below).
 
 Node loads `backend/.env`, but variables already set in the shell take precedence. That is how
 Render injects `PORT` in production. If a local value seems ignored, check `unset PORT` and the
@@ -92,29 +92,41 @@ other names first.
 
 ## Local MongoDB and Redis
 
-`docker-compose.yml` runs MongoDB as a single-node replica set (required for multi-document
-transactions) and Redis:
+A **replica set** is required because shipment mutations run in a multi-document
+transaction. Two equivalent paths are documented; the Atlas path is the one used for the
+checks in this repository, so it is listed first and needs no Docker.
+
+### Option A — Atlas development cluster (no Docker; the verified path)
+
+1. Create a free MongoDB Atlas cluster (Atlas clusters are replica sets) and a
+   least-privilege database user.
+2. Allow the IP you connect from in Atlas network access.
+3. Put the connection string in `backend/.env` as `MONGODB_URI`. The password belongs
+   there, never in source control or this file.
+
+To run tests against a throwaway database, point `MONGODB_URI` at a name ending in
+`_test` (for example `supply_chain_test`). The test helper appends a suffix itself, so
+integration tests never touch your development data:
+
+```powershell
+# backend integration tests (needs a replica set, no Docker)
+cd backend
+$env:MONGODB_URI = '<your Atlas URI>'
+$env:NODE_ENV = 'test'
+npm test
+```
+
+The Playwright browser suite seeds and uses `supply_chain_e2e_test`; see `e2e/README.md`.
+
+### Option B — Docker Compose
+
+`docker-compose.yml` runs MongoDB as a single-node replica set and Redis:
 
 ```bash
 docker compose up -d
 ```
 
 Docker was not running on the development machine when this repository was set up, so the
-compose path has not been verified there. The checks in this repository were run against an
-Atlas development cluster, which is a replica set and therefore supports transactions.
-
-### Fallback when Docker is unavailable
-
-Transactions matter to the event/outbox design from Phase 2, not to Phase 0. Never silently
-replace the transactional outbox with a database-write-then-publish dual write. In order of
-preference:
-
-1. Start Docker Desktop and use `docker compose up -d` (single-node replica set).
-2. Point `MONGODB_URI` at a MongoDB Atlas development cluster (Atlas clusters are replica sets)
-   with a least-privilege database user. Atlas network access must allow the IP you connect
-   from, and the password belongs in `backend/.env`, never in source control or this file.
-3. Run a standalone local `mongod` for UI/API work only. Multi-document transactions are
-   unavailable there, so outbox work stays out of scope until a replica-set deployment is used,
-   and the alternative must be documented and reconciliation-tested before Phase 2 is done.
+compose path has not been verified there. It is an alternative, not a requirement.
 
 Redis is not used until Phase 2; it is provisioned in the compose file for setup only.

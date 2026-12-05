@@ -41,6 +41,20 @@ Potential variables (final list depends on implementation):
 - `CARRIER_*` integration secrets (server-side only)
 - `OTEL_EXPORTER_OTLP_ENDPOINT` (if enabled)
 
+Implemented and read by `backend/src/config/env.js` in Phase 1, in addition to the
+required `NODE_ENV`, `PORT`, `MONGODB_URI`, `CLIENT_ORIGIN` and `LOG_LEVEL`:
+
+- `ALLOW_SIMULATION` — `true`/`false`; defaults to `true` outside production and `false` in
+  production. Also drives the session's `allowedModes`.
+- `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS` — general authenticated limiter (default
+  600 requests per 60 seconds per session).
+- `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ORGANIZATION_NAME` — used only by
+  `npm run seed`.
+
+`REDIS_URL`, `SESSION_SECRET`, `ACCESS_TOKEN_TTL`, `COOKIE_DOMAIN`, map/geocoding/routing
+providers, `CARRIER_*` and OpenTelemetry are not read in Phase 1; they belong to later
+phases. Keep `.env.example` authoritative for the current list.
+
 Do not prefix secrets with `VITE_`; Vite-prefixed variables are exposed to the browser bundle.
 
 ## 4. Vercel frontend

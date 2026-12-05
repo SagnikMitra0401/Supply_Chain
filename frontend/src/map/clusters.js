@@ -90,7 +90,7 @@ export function donutBackground(breakdown = []) {
   const stops = breakdown.map((entry) => {
     const start = cursor;
     cursor += entry.count / total;
-    return `var(--${entry.tone}) ${(start * 100).toFixed(2)}% ${(cursor * 100).toFixed(2)}%`;
+    return `var(--status-${entry.tone}) ${(start * 100).toFixed(2)}% ${(cursor * 100).toFixed(2)}%`;
   });
 
   return `conic-gradient(from -90deg, ${stops.join(', ')})`;

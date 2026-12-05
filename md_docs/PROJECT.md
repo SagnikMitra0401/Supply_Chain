@@ -1,107 +1,125 @@
 # Product Definition — Supply Chain Control Tower
 
+> Source of truth for product purpose, operational goals, user roles, scope, and what success looks like.
+
 ## 1. Product summary
 
-Build a map-first, real-time shipment visibility and operations platform for a logistics organization. Operators monitor shipments, carriers, vehicles, warehouses, routes, delays and exceptions from a geographic control-tower interface.
+Supply Chain Control Tower is a **map-first, real-time shipment visibility and operations platform** for logistics organizations. It replaces passive parcel-tracking pages and generic admin dashboards with a dark, high-clarity geospatial command centre where operators monitor shipments, carriers, hubs, routes, delays, and exceptions in real time.
 
-The platform must support both:
-- **Live mode:** events from real carrier APIs, GPS/telematics devices or authorized operator updates.
-- **Simulation mode:** synthetic shipments and event streams for development, demonstrations, QA and load/failure testing.
+The platform operates with two strictly isolated data modes:
 
-The two modes must be explicitly labelled and isolated. Simulated events must never be mistaken for real-world data or trigger real carrier/device actions.
+- **Live mode:** Real operational shipments and tracking events sourced from carrier APIs, GPS/telematics devices, or authorized operator actions.
+- **Simulation mode:** Synthetic shipments and deterministic event streams used for development, demonstrations, QA, and failure/load testing.
 
-## 2. Product vision
+Live and simulated records are explicitly labelled in every API payload and UI surface. Simulated data is excluded from live operational views and analytics by default and can never trigger real-world carrier, device, or notification actions.
 
-Move beyond a passive parcel-tracking page. The control tower should help operators answer:
-- Where is each shipment now?
-- Where should it be next?
-- Is it on schedule?
-- What has changed?
-- Which shipments need attention?
-- What is the likely delivery time?
-- Which carrier, route, hub or region is causing operational friction?
+---
+
+## 2. Product goal and operational questions
+
+The goal of the Control Tower is to let a logistics operator open the workspace and **immediately understand the state of the shipment network, locate and select any shipment, inspect its route and event history, execute permitted operational actions, create shipments with map context, and know whether every piece of data is live, simulated, fresh, or stale — without fighting the interface.**
+
+Specifically, the platform must answer seven operational questions at a glance:
+
+1. **Where is each shipment right now?** (Observed position, location source, and freshness — never a fabricated coordinate.)
+2. **Where is it going next?** (Origin, destination, planned route geometry, and next milestone/hub.)
+3. **Is it on schedule?** (Lifecycle status, expected delivery, and delay/exception state.)
+4. **What changed recently?** (Chronological, immutable tracking timeline with occurrence time, ingestion time, and source.)
+5. **Which shipments need immediate attention?** (Surfaced exceptions, stale observations, and filtered views.)
+6. **What is the likely delivery outcome?** (Reliable ETA where data supports it; predictive ETA in later phases.)
+7. **Where is operational friction occurring?** (Aggregation-backed throughput, status distribution, and carrier/hub performance.)
+
+---
 
 ## 3. Users and roles
 
-Initial role model (organization-scoped):
-- **Platform administrator:** manages platform-level configuration and organizations; access is tightly restricted.
-- **Organization administrator:** manages users, carriers, hubs and organization settings.
-- **Operations manager:** monitors network performance, assigns/reassigns work and handles exceptions.
-- **Dispatcher:** creates and updates shipments, assigns carriers and manages route/stop operations.
-- **Viewer/customer-service:** reads authorized shipment status and history; cannot mutate operational data.
-- **Integration identity:** machine credential used by a carrier/device integration, scoped to approved endpoints and organization.
+Access is strictly **organization-scoped** and enforced server-side on every object and command:
 
-Do not assume all roles need every screen. Enforce authorization on the server for every object and action.
+- **Platform administrator:** Manages platform-level configuration and organizations; tightly restricted.
+- **Organization administrator:** Manages organization members, roles, carriers, hubs, and organization settings.
+- **Operations manager:** Monitors network performance, resolves exceptions, assigns/reassings work, and reads audit trails.
+- **Dispatcher:** Creates and updates shipments, advances lifecycle statuses, adds operational notes, and assigns carriers.
+- **Viewer / customer service:** Reads authorized shipment status, routes, and timelines; cannot mutate operational data.
+- **Integration identity:** Scoped machine credential for carrier webhooks or telematics adapters.
+
+---
 
 ## 4. Map-first product principle
 
-The map is the primary operational workspace, not a decorative widget.
+The **map is the primary operational canvas**, occupying the dominant share of the workspace (55–65% width on desktop). It is never a decorative widget behind a metric-card dashboard.
 
-Every shipment-related operation must be map-contextual:
-- Create a shipment by selecting or confirming origin and destination on the map.
-- Inspect a shipment by selecting its marker, route or list/map-linked result.
-- Assign or change a carrier from a map-selected shipment context.
-- Reroute only after showing the current route and proposed route geographically.
-- Handle an exception from its map marker/route segment or a linked exception panel that focuses the map.
-- View event history alongside the selected shipment's geographic context.
-- Simulation controls must show the simulated entities and their movement on the map.
-- Geofence and hub operations must be represented spatially.
+Every shipment workflow is map-contextual:
 
-Non-shipment administration (profile, user management, security settings, integration credentials) may use conventional forms. Such screens must still provide map context where they change operational geography.
+- **Create:** Select or confirm geographic origin and destination directly on the map (or via search), preview the route, and persist through the API.
+- **Inspect:** Select a shipment from the navigation list, a map marker, or a cluster; map, list, and detail rail stay synchronized under filtering.
+- **Update & assign:** Advance permitted status transitions, record operational notes, or assign/change a carrier from the selected shipment's geographic context.
+- **Reroute (Phase 3):** Compare current planned route against proposed waypoints geographically before confirming with an audit reason.
+- **Exceptions:** Focus the map on the affected shipment or segment, inspect evidence/freshness, and acknowledge or resolve with an audit record.
+- **Hubs & geofences:** Represent distribution facilities spatially as neutral context layers, distinct from shipment status.
 
-## 5. Core product capabilities
+Non-shipment administration (user profile, organization settings, credentials) may use standard forms, provided any operational geography change reflects on the map.
 
-### MVP
-1. Authentication and organization-scoped access.
-2. Shipment creation and lifecycle management.
-3. Carrier and warehouse/hub records.
-4. Map with shipment markers, routes, origin/destination and status styling.
-5. Shipment detail panel with event timeline.
-6. Live updates through WebSockets.
-7. Search, filters and map/list synchronized selection.
-8. Dashboard charts powered by MongoDB aggregation pipelines.
-9. Simulation mode with configurable scenarios and controllable playback.
-10. Operational exception states (late, stalled, route deviation, failed delivery).
-11. Audit trail for sensitive and operational mutations.
-12. Deployable Vercel frontend, Render Node backend and MongoDB Atlas.
+---
 
-### Later capabilities
-- Real carrier integrations through adapters.
-- GPS/telematics ingestion.
-- Geocoding, route calculation and traffic data provider adapters.
-- Predictive ETA and risk scoring.
-- Anomaly detection.
-- Natural-language analytics assistant with tightly constrained tools.
-- Multi-region, multi-instance and higher-availability deployment.
+## 5. Core capabilities and phased delivery
 
-## 6. Out of scope for the first release
+### Phase 1 — Map-first MVP (current)
+1. Cookie-session authentication, CSRF protection, and organization-scoped RBAC.
+2. Shipment, carrier, and hub domain models with geospatial and uniqueness indexes.
+3. Map-first three-pane operations console (navigation list, dominant map, structured detail rail).
+4. Map-driven shipment creation, carrier assignment, guarded status transitions, operational notes, and audit trail.
+5. Combined search, filtering, viewport-bounded map queries, and screen-space clustering.
+6. Aggregation-backed analytics (`shipmentCountsByStatus`, `shipmentThroughputByDay`) in a non-intrusive collapsible strip/drawer.
+7. Explicit live/simulation isolation and honest fetch/readiness telemetry (distinguishing API, database, real-time push, and last sync).
 
-- Full transportation-management-system replacement.
-- Invoicing, payments, customs brokerage or warehouse-management-system replacement.
-- Unrestricted public shipment tracking links.
-- Driver surveillance beyond a documented, necessary shipment-operation purpose.
-- Autonomous route changes or carrier actions without human approval.
-- Kubernetes, Kafka, service mesh or microservices as initial requirements.
-- Claims of ISO 27001, SOC 2, GDPR or DPDP certification/compliance.
+### Phase 2 — Event pipeline & real-time delivery
+- Canonical immutable event schema, idempotency keys, and late/out-of-order protection.
+- Transactional outbox + BullMQ worker on Redis.
+- Authorized Socket.IO rooms with cursor/sequence-based reconnect and resync.
+
+### Phase 3 — Simulation & reliability
+- Named simulation scenarios with start, pause, resume, speed, step, and stop controls.
+- Route legs, hub hand-offs, and deterministic replay without touching live integrations.
+- Failure drills, dead-letter handling, and load-test baselines.
+
+### Phase 4–6 — Real integrations, intelligence & scale
+- Carrier/GPS provider adapters behind normalized interfaces.
+- Predictive ETA, anomaly detection, and risk scoring behind feature flags.
+- Multi-instance horizontal scaling only when measured load requires it.
+
+---
+
+## 6. Out of scope for early releases
+
+- Full ERP, billing, invoicing, customs brokerage, or WMS replacement.
+- Unrestricted public tracking pages without organization authorization.
+- Driver surveillance unrelated to documented shipment operations.
+- Autonomous route/carrier mutations without human approval.
+- Microservices, Kafka, Kubernetes, or TypeScript migration without an explicit ADR.
+- Claims of SOC 2, ISO 27001, GDPR, or DPDP compliance certification.
+
+---
 
 ## 7. Success criteria
 
-The MVP is successful when:
-- An authorized operator can create and manage a shipment using map context.
-- A shipment's event history is durable and auditable.
-- Duplicate event submissions do not create duplicate logical events.
-- A newer valid event cannot be overwritten by an older/stale event.
-- Connected authorized clients receive updates without refreshing.
-- Disconnected clients can recover missed updates using a cursor/sequence.
-- Map and dashboard filters remain consistent.
-- Simulation can create, pause, resume, speed up, slow down and stop a scenario.
-- Simulation data is clearly marked and excluded from live reporting by default.
-- Analytics use documented MongoDB aggregation pipelines.
-- Core security and failure tests pass.
-- Deployment and known free-tier limitations are documented.
+The Control Tower succeeds when:
+
+1. An operator can locate, inspect, create, and update shipments in map context with synchronized list/map/detail state.
+2. Every shipment without a valid coordinate is listed honestly as unavailable — never plotted at an invented point.
+3. Live, simulated, fresh, aging, stale, and unavailable states are unmistakable at a glance without relying on colour alone.
+4. Connection telemetry honestly distinguishes API availability, database readiness, real-time push state, and last sync time.
+5. Analytics trace directly to named MongoDB aggregation pipelines with explicit range, timezone, mode, and freshness metadata.
+6. Cross-tenant isolation, server-side permissions, duplicate-event idempotency, and audit logging hold under automated verification.
+
+---
 
 ## 8. Product language
 
-Use "shipment" for the tracked consignment, "tracking event" for an observed lifecycle/location update, "carrier" for the organization transporting it, "vehicle" only when an actual vehicle/device identity is available, "hub" for a warehouse/distribution facility, and "exception" for an operational condition requiring attention.
+Use precise operational terms consistently across UI, API, and docs:
 
-Do not call every shipment marker a live vehicle. A shipment may only have a last-known scan location.
+- **Shipment:** The tracked consignment.
+- **Tracking event:** An observed lifecycle or location update.
+- **Carrier:** The organization transporting the shipment.
+- **Vehicle:** Only when an actual vehicle or device identity exists.
+- **Hub:** A warehouse, port, or distribution facility.
+- **Exception:** An operational condition requiring attention (late, stalled, route deviation, failed delivery).

@@ -64,37 +64,40 @@ Indexes:
 - Additional indexes only from measured query patterns.
 
 ### `trackingEvents`
-- `_id` or stable event ID
+Written by `appendEvent` in `backend/src/store/shipments.js` for operator actions:
+- `_id`
 - `organizationId`
 - `shipmentId`
-- `eventId` (globally unique or unique within organization)
-- `idempotencyKey`
+- `eventId` (generated UUID; globally unique within organization)
 - `eventType`
-- `sourceType`: `carrier | gps | operator | simulation`
-- `sourceId`
+- `sourceType`: `operator` (Phase 1 writes only operator events)
 - `mode`: `live | simulation`
-- `occurredAt`
-- `receivedAt`
-- `processedAt`
-- `sequence` or source version if available
-- `location` (GeoJSON Point, optional)
+- `occurredAt` (domain time of the action)
+- `receivedAt` (ingestion time)
+- `sequence` (the shipment's `lastEventSequence` after the update)
+- `fromStatus`, `toStatus` (nullable)
+- `carrierId` (nullable)
+- `location` (current snapshot GeoJSON Point or null)
 - `locationType`
-- `normalizedPayload`
-- `processingStatus`
+- `actorType`: `user | system`
+- `actorId` (nullable)
+- `note` (nullable)
 - `correlationId`
+- `schemaVersion` (`1`)
+
+**Not written in Phase 1:** `idempotencyKey`, `sourceId`, `processedAt`, `processingStatus`,
+`normalizedPayload`. Phase 1 has no carrier/GPS ingestion, outbox relay or asynchronous
+consumer yet — every event is written synchronously inside the shipment mutation transaction
+and applied immediately, so there is no pending/processing state and no provider payload to
+retain. Add those fields (and the `{ organizationId: 1, processingStatus: 1, receivedAt: 1 }`
+index) in the same change that starts the Phase 2 asynchronous pipeline. The indexes below
+match `receivedAt`, the ingestion-order field that actually exists.
 
 Indexes:
 - Unique `{ organizationId: 1, eventId: 1 }`.
 - Unique `{ organizationId: 1, shipmentId: 1, sequence: 1 }`.
 - `{ organizationId: 1, shipmentId: 1, occurredAt: 1 }`.
 - `{ organizationId: 1, receivedAt: 1 }` for ingestion-order scans.
-
-Phase 1 operator writes do not set `processingStatus` or `processedAt`: every event is written
-synchronously inside the shipment mutation transaction and is applied immediately, so there is no
-pending/processing state to record yet. The index therefore matches `receivedAt`, the field that
-actually exists. `processingStatus` and `processedAt` belong to the Phase 2 asynchronous pipeline
-and the `{ organizationId: 1, processingStatus: 1, receivedAt: 1 }` index must be added in the same
-change that starts writing those fields.
 
 ### `carriers`
 - `_id`
@@ -109,8 +112,9 @@ change that starts writing those fields.
 - `organizationId`
 - `name`
 - `location` (GeoJSON Point)
-- `geofence` (optional geometry)
-- `status`
+- `geofence` (optional geometry, not written in Phase 1)
+- `status`: `active`
+- `createdAt`, `updatedAt`
 
 ### `outbox`
 - `_id`

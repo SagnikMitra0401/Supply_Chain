@@ -58,6 +58,13 @@ export default function MapView({
   const [notice, setNotice] = useState(null);
   const [clusterIds, setClusterIds] = useState(null);
   const [hubsVisible, setHubsVisible] = useState(true);
+  // On short desktops the legend is a third of the map, so it starts folded to a
+  // title row and the operator opens it when needed. Taller viewports keep the
+  // full legend open (FR-MAP-06 still requires it to be present either way).
+  const [legendOpen, setLegendOpen] = useState(() => {
+    if (typeof window === 'undefined' || !window.innerHeight) return true;
+    return window.innerHeight >= 900;
+  });
 
   // Reduced motion: pans and fits become instant (DESIGN_SYSTEM §10).
   useEffect(() => {
@@ -250,8 +257,16 @@ export default function MapView({
         marker.addTo(layer);
       }
 
+      // The selected shipment is looked up across every row, not only plotted
+      // ones: a shipment without a reported position still has an origin and
+      // destination, and those endpoints are what the map can honestly show.
       const plottable = shipments.filter((shipment) => shipment.currentLocation?.point);
-      const selected = plottable.find((shipment) => shipment.id === selectedId) ?? null;
+      // While a route is being drafted the map belongs to the draft: keeping the
+      // previous selection's connector and endpoints on screen made two routes
+      // look like one.
+      const selected = draft?.active
+        ? null
+        : (shipments.find((shipment) => shipment.id === selectedId) ?? null);
 
       const project = (point) => {
         const projected = map.latLngToContainerPoint([point[1], point[0]]);
@@ -276,6 +291,11 @@ export default function MapView({
       if (selected) {
         addEndpoint(layer, selected.origin, `Origin · ${selected.reference}`);
         addEndpoint(layer, selected.destination, `Destination · ${selected.reference}`);
+        addSelectedRoute(layer, selected);
+      }
+
+      if (draft?.origin && draft?.destination) {
+        addDraftLine(layer, draft.origin.point, draft.destination.point);
       }
 
       if (draft?.origin) {
@@ -294,19 +314,40 @@ export default function MapView({
     draw();
   }, [shipments, hubs, selectedId, draft, onSelect, handleClusterClick, hubsVisible]);
 
-  // Pan to a newly selected shipment only when the selection itself changes.
+  // Focus a newly selected shipment only when the selection itself changes.
   // Depending on the shipment rows here re-centred the map after every viewport
-  // fetch, which made dragging snap back to the selected marker.
+  // fetch, which made dragging snap back to the selected marker. Without a
+  // reported position the endpoints are framed instead, so the selection still
+  // has a visible consequence without inventing a location.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !selectedId) return;
 
     const selected = shipmentsRef.current.find((shipment) => shipment.id === selectedId);
-    const point = shipmentFocusPoint(selected);
-    if (point) {
-      map.panTo([point.coordinates[1], point.coordinates[0]], {
-        animate: !reducedMotionRef.current,
+    if (!selected) return;
+
+    const animate = !reducedMotionRef.current;
+    const origin = selected.origin?.point;
+    const destination = selected.destination?.point;
+
+    if (selected.currentLocation?.point) {
+      const point = shipmentFocusPoint(selected);
+      map.panTo([point.coordinates[1], point.coordinates[0]], { animate });
+      return;
+    }
+
+    if (origin && destination) {
+      map.fitBounds(L.latLngBounds([origin[1], origin[0]], [destination[1], destination[0]]), {
+        padding: [56, 56],
+        maxZoom: 8,
+        animate,
       });
+      return;
+    }
+
+    const fallback = shipmentFocusPoint(selected);
+    if (fallback) {
+      map.panTo([fallback.coordinates[1], fallback.coordinates[0]], { animate });
     }
   }, [selectedId]);
 
@@ -318,7 +359,7 @@ export default function MapView({
   const plottedCount = shipments.filter((shipment) => shipment.currentLocation?.point).length;
 
   return (
-    <div className={pickMode ? 'map map--picking' : 'map map__basemap'}>
+    <div className={pickMode ? 'map map--picking' : 'map'}>
       <div
         ref={containerRef}
         className="map__canvas"
@@ -331,38 +372,62 @@ export default function MapView({
         {selected ? ` Selected shipment ${selected.reference}.` : ' No shipment selected.'}
       </p>
 
-      {canFit ? (
+      <div className="map__controls">
+        {canFit ? (
+          <button
+            type="button"
+            className="map__fit"
+            title="Frame the filtered shipments"
+            onClick={handleFit}
+          >
+            Fit
+          </button>
+        ) : null}
+
         <button
           type="button"
-          className="map__fit"
-          title="Frame the filtered shipments"
-          onClick={handleFit}
+          className="map__layers"
+          aria-label="Toggle hubs layer"
+          aria-pressed={hubsVisible && hubsAvailable}
+          disabled={!hubsAvailable}
+          title={
+            hubsAvailable
+              ? 'Show or hide hubs'
+              : 'Hubs are unavailable; the map and list still work'
+          }
+          onClick={() => setHubsVisible((previous) => !previous)}
         >
-          Fit
+          {hubsAvailable ? (hubsVisible ? 'Hubs on' : 'Hubs off') : 'Hubs n/a'}
         </button>
-      ) : null}
+      </div>
 
-      <button
-        type="button"
-        className="map__layers"
-        aria-label="Toggle hubs layer"
-        aria-pressed={hubsVisible && hubsAvailable}
-        disabled={!hubsAvailable}
-        title={
-          hubsAvailable ? 'Show or hide hubs' : 'Hubs are unavailable; the map and list still work'
-        }
-        onClick={() => setHubsVisible((previous) => !previous)}
-      >
-        {hubsAvailable ? (hubsVisible ? 'Hubs on' : 'Hubs off') : 'Hubs n/a'}
-      </button>
-
-      {!hubsAvailable ? (
-        <p className="map__notice" role="status">
-          Hubs are unavailable. Shipments, list and detail still work.
+      {pickMode ? (
+        <p className="map__pick-hint" role="status">
+          Click the map to set the {draft?.step === 'destination' ? 'destination' : 'origin'}.
         </p>
       ) : null}
 
-      <details className="map__legend" aria-label="Map legend" open>
+      {notice || !hubsAvailable ? (
+        <div className="map__notices">
+          {!hubsAvailable ? (
+            <p className="map__notice" role="status">
+              Hubs are unavailable. Shipments, list and detail still work.
+            </p>
+          ) : null}
+          {notice ? (
+            <p className="map__notice" role="status">
+              {notice}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <details
+        className="map__legend"
+        aria-label="Map legend"
+        open={legendOpen}
+        onToggle={(event) => setLegendOpen(event.currentTarget.open)}
+      >
         <summary className="map__legend-title">Legend</summary>
         {LEGEND_GROUPS.map((group) => (
           <div key={group.id} className="map__legend-group">
@@ -392,7 +457,7 @@ export default function MapView({
         </div>
       </details>
 
-      {clustered.length > 0 ? (
+      {draft?.active ? null : clustered.length > 0 ? (
         <section className="map-panel" aria-label="Clustered shipments">
           <header className="map-panel__head">
             <p className="map-panel__eyebrow">{clustered.length} shipments at this point</p>
@@ -458,16 +523,20 @@ export default function MapView({
           </p>
 
           <p className="map-panel__muted">
-            {locationTypeLabel(selected.currentLocation?.type)} ·{' '}
-            {freshnessLabel(selected.currentLocation?.observedAt)}
+            {selected.currentLocation?.point
+              ? `${locationTypeLabel(selected.currentLocation.type)} · ${freshnessLabel(
+                  selected.currentLocation.observedAt,
+                )}`
+              : 'Not plotted: no position has been reported.'}
           </p>
-        </section>
-      ) : null}
 
-      {notice ? (
-        <p className="map__notice" role="status">
-          {notice}
-        </p>
+          {selected.currentLocation?.point ? (
+            <p className="map-panel__muted">
+              {selected.currentLocation.point[1].toFixed(4)},{' '}
+              {selected.currentLocation.point[0].toFixed(4)}
+            </p>
+          ) : null}
+        </section>
       ) : null}
     </div>
   );
@@ -577,6 +646,53 @@ function addEndpoint(layer, place, tooltip) {
   });
   marker.bindTooltip(tooltip, { direction: 'top', className: 'map__tip' });
   marker.addTo(layer);
+}
+
+function addSelectedRoute(layer, shipment) {
+  if (typeof L.polyline !== 'function') return;
+
+  const geometry = shipment.plannedRoute?.coordinates;
+  const planned =
+    Array.isArray(geometry) && geometry.length > 1
+      ? geometry.map(([longitude, latitude]) => [latitude, longitude])
+      : null;
+  const origin = shipment.origin?.point;
+  const destination = shipment.destination?.point;
+  const indicative =
+    origin && destination
+      ? [
+          [origin[1], origin[0]],
+          [destination[1], destination[0]],
+        ]
+      : null;
+  const path = planned ?? indicative;
+  if (!path) return;
+
+  L.polyline(path, {
+    className: planned ? 'map-route' : 'map-route map-route--indicative',
+    weight: planned ? 2.5 : 1.6,
+    opacity: 0.9,
+    dashArray: planned ? null : '2 7',
+    interactive: false,
+  }).addTo(layer);
+}
+
+function addDraftLine(layer, origin, destination) {
+  if (typeof L.polyline !== 'function') return;
+
+  L.polyline(
+    [
+      [origin.coordinates[1], origin.coordinates[0]],
+      [destination.coordinates[1], destination.coordinates[0]],
+    ],
+    {
+      className: 'map-draft-line',
+      weight: 2,
+      opacity: 0.95,
+      dashArray: '5 6',
+      interactive: false,
+    },
+  ).addTo(layer);
 }
 
 function addDraftPoint(layer, point, tooltip) {

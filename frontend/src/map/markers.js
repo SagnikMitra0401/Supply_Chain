@@ -7,6 +7,17 @@ const STATUS_META = Object.freeze({
   cancelled: { label: 'Cancelled', tone: 'cancelled' },
 });
 
+// Short forms for the dense list column. The full label stays in the detail
+// panel and the cell title, so shortening never removes meaning.
+const LOCATION_TYPE_SHORT = Object.freeze({
+  gps: 'GPS',
+  carrier_scan: 'Scan',
+  operator_reported: 'Ops',
+  estimated: 'Est.',
+  simulated: 'Sim',
+  unknown: 'No loc',
+});
+
 const LOCATION_TYPE_LABELS = Object.freeze({
   gps: 'GPS position',
   carrier_scan: 'Carrier scan',
@@ -131,6 +142,10 @@ export function estimatedLabelWidth(label) {
 
 export function locationTypeLabel(locationType) {
   return LOCATION_TYPE_LABELS[locationType] ?? LOCATION_TYPE_LABELS.unknown;
+}
+
+export function locationTypeShort(locationType) {
+  return LOCATION_TYPE_SHORT[locationType] ?? LOCATION_TYPE_SHORT.unknown;
 }
 
 // `fresh` / `aging` / `stale` / `unknown`, matching the legend and the marker

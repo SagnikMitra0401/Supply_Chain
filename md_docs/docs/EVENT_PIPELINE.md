@@ -30,6 +30,13 @@ Illustrative shape (not a final API schema):
 
 Payload is illustrative. Validate with a versioned schema. Do not trust a client-provided organization ID, source identity or mode without server-side authentication/authorization.
 
+**Phase 1 status.** Only the operator path is implemented: a shipment mutation writes a
+`trackingEvents` document synchronously in its MongoDB transaction
+(`appendEvent` in `backend/src/store/shipments.js`). There is no carrier/GPS ingestion,
+outbox relay, BullMQ consumer or replay yet. The actual Phase 1 fields are listed in
+[`DATA_MODEL.md`](DATA_MODEL.md) `trackingEvents`; `idempotencyKey`, `sourceId`,
+`processedAt`, `processingStatus` and `normalizedPayload` in the envelope above are Phase 2.
+
 ## 2. Event lifecycle
 
 1. Authenticate source/user.

@@ -1,8 +1,20 @@
+import { freshnessState } from './markers.js';
+
 export const TIME_WINDOWS = Object.freeze([
   { value: 'all', label: 'Any time' },
   { value: 'hour', label: 'Last hour' },
   { value: 'day', label: 'Last 24 hours' },
   { value: 'week', label: 'Last 7 days' },
+]);
+
+// Location freshness buckets mirror FRESHNESS_THRESHOLDS_MS in markers.js and
+// the backend's freshness filter (MAP_UX §4, DESIGN_SYSTEM §3.6).
+export const FRESHNESS_OPTIONS = Object.freeze([
+  { value: '', label: 'Any freshness' },
+  { value: 'fresh', label: 'Fresh (< 15 min)' },
+  { value: 'aging', label: 'Aging (15 min – 2 h)' },
+  { value: 'stale', label: 'Stale (> 2 h)' },
+  { value: 'unknown', label: 'No location' },
 ]);
 
 // Operational views default to live data. Simulation is excluded until the
@@ -15,6 +27,7 @@ export const EMPTY_FILTERS = Object.freeze({
   carrierId: '',
   mode: DEFAULT_MODE,
   window: 'all',
+  freshness: '',
   search: '',
 });
 
@@ -51,6 +64,13 @@ export function matchesShipmentFilters(filters, shipment, now = Date.now()) {
     if (!Number.isFinite(updated) || updated < now - span) return false;
   }
 
+  if (
+    filters.freshness &&
+    freshnessState(shipment.currentLocation?.observedAt, now) !== filters.freshness
+  ) {
+    return false;
+  }
+
   return true;
 }
 
@@ -60,6 +80,7 @@ export function buildShipmentQuery(filters, now = Date.now()) {
   if (filters.status) params.set('status', filters.status);
   if (filters.carrierId) params.set('carrierId', filters.carrierId);
   if (filters.mode) params.set('mode', filters.mode);
+  if (filters.freshness) params.set('freshness', filters.freshness);
 
   const search = filters.search.trim();
   if (search) params.set('search', search);
@@ -94,6 +115,7 @@ export function activeFilterCount(filters) {
     filters.mode !== DEFAULT_MODE,
     Boolean(filters.search.trim()),
     filters.window !== 'all',
+    Boolean(filters.freshness),
   ];
 
   return active.filter(Boolean).length;

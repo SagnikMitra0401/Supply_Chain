@@ -238,6 +238,16 @@ export async function changeShipmentStatus(shipmentId, status, note) {
   return { ...result, body: normalizeShipment(result.body) };
 }
 
+export async function addShipmentNote(shipmentId, note) {
+  const result = await request(`/api/v1/shipments/${encodeURIComponent(shipmentId)}/notes`, {
+    method: 'POST',
+    body: { note },
+  });
+  if (!result.ok) return result;
+
+  return { ...result, body: normalizeShipment(result.body) };
+}
+
 export async function assignShipmentCarrier(shipmentId, carrierId, note) {
   const result = await request(
     `/api/v1/shipments/${encodeURIComponent(shipmentId)}/assign-carrier`,

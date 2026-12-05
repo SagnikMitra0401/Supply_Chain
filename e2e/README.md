@@ -26,40 +26,44 @@ not an assertion of visual correctness and is not part of the pass/fail gate.
 
 ## Prerequisites
 
-1. A MongoDB URI that behaves like a replica set (Atlas, or `docker compose up -d`).
-   Set it as `MONGODB_URI` in `backend/.env`.
+1. A MongoDB URI that behaves like a replica set. Use the Atlas cluster already in
+   `backend/.env` — no Docker is needed — or else `docker compose up -d`. The tests run
+   against a database whose name ends in `_test`, derived from that URI.
 2. The API and the frontend running. The frontend dev server proxies `/api` and
    `/ready` to `http://127.0.0.1:4000`, so the browser stays same-origin.
 
 ## Run against a disposable database
 
 Never point these tests at a database holding real data. Use a database whose name
-ends in `_test`, seed one administrator into it, then start both servers.
+ends in `_test`, seed one administrator into it, then start both servers. The commands
+below derive `supply_chain_e2e_test` from the Atlas URI in `backend/.env`; they never
+print the password.
 
-```bash
-# 1. Seed an isolated database (PowerShell, from the repository root)
+```powershell
+# 1. Seed an isolated Atlas database (PowerShell, from the repository root)
 cd backend
 $line = Get-Content .env | Where-Object { $_ -match '^MONGODB_URI=' }
 $env:MONGODB_URI = ($line -replace '^MONGODB_URI=', '') -replace '/supply_chain\?', '/supply_chain_e2e_test?'
 $env:SEED_ADMIN_EMAIL = 'e2e-admin@example.test'
 $env:SEED_ADMIN_PASSWORD = 'e2e-test-password-123456'
 $env:SEED_ORGANIZATION_NAME = 'E2E Logistics'
+$env:ALLOW_SIMULATION = 'true'
 npm run seed
 
-# 2. Start the API against that same database
-$env:MONGODB_URI = $env:MONGODB_URI      # keep the value set above
-$env:PORT = '4000'
-node --env-file=.env src/api.js
+# 2. Start the API against that same database (keep the MONGODB_URI set above)
+$env:NODE_ENV = 'test'; $env:PORT = '4000'; $env:CLIENT_ORIGIN = 'http://localhost:5173'
+node src/api.js
 
-# 3. In another shell, start the frontend
+# 3. In another shell, start the frontend and wait until it proxies /health
 npm --prefix frontend run dev
 
 # 4. Run the click tests
 cd e2e
-npm install
-npx playwright install chromium
-npm test
+npx playwright test --reporter=list
 ```
+
+If `MONGODB_URI` does not contain `/supply_chain?`, adjust the string replacement so the
+database name still ends in `_test`. Nothing else in the suite needs Docker.
 
 The credentials above are throwaway values for a disposable test database. They are
 not secrets and must not be reused anywhere real.

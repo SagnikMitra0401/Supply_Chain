@@ -7,7 +7,7 @@ import { PERMISSIONS } from '../../auth/permissions.js';
 import { canTransition, parseStatusChange } from '../../domain/shipmentLifecycle.js';
 import { parseShipmentFilters } from '../../domain/shipmentFilters.js';
 import { assertModeAllowed } from '../../domain/simulationPolicy.js';
-import { parseOptionalText, parseRequiredId } from '../../domain/validation.js';
+import { parseOptionalText, parseRequiredId, parseText } from '../../domain/validation.js';
 import { createShipmentStore } from '../../store/shipments.js';
 import { activeOrganizationId } from '../activeOrganization.js';
 import { toAuditLogResource } from '../resources/auditLogs.js';
@@ -100,6 +100,29 @@ export function createShipmentsRouter({ config, db, rateLimit }) {
         fromStatus: shipment.status,
         toStatus: change.status,
         note: change.note,
+        actorId: req.auth.user._id,
+        correlationId: req.requestId,
+      });
+
+      if (!updated) throw changedMeanwhile();
+
+      res.json(toShipmentResource(updated));
+    },
+  );
+
+  router.post(
+    '/:shipmentId/notes',
+    requirePermission(PERMISSIONS.SHIPMENT_UPDATE),
+    requireCsrf(config),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+      const note = parseText(req.body?.note, 'note', { maxLength: 500 });
+
+      const updated = await shipments.addNote({
+        organizationId,
+        shipmentId: shipment._id,
+        note,
         actorId: req.auth.user._id,
         correlationId: req.requestId,
       });

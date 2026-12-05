@@ -13,6 +13,7 @@ export function eventSummary(event) {
 
   if (event.eventType === 'shipment.created') return 'Shipment created';
   if (event.eventType === 'shipment.carrier_assigned') return 'Carrier assigned';
+  if (event.eventType === 'shipment.note_added') return 'Operational note added';
 
   if (event.eventType === 'shipment.status_changed') {
     const from = statusMeta(event.fromStatus).label.toLowerCase();
@@ -60,6 +61,7 @@ export function auditSummary(entry) {
     return 'Carrier assignment recorded';
   }
   if (entry.action === 'shipment.status_changed') return 'Status change recorded';
+  if (entry.action === 'shipment.note_added') return 'Operational note recorded';
 
   return 'Operational change recorded';
 }

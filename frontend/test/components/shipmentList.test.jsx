@@ -90,11 +90,36 @@ describe('list table semantics', () => {
     const onSort = vi.fn();
     renderList({ onSort });
 
-    screen.getByRole('button', { name: /status/i }).click();
+    screen.getByRole('button', { name: 'Sort by Status' }).click();
     expect(onSort).toHaveBeenCalledWith('status');
 
-    screen.getByRole('button', { name: /updated/i }).click();
+    screen.getByRole('button', { name: 'Sort by Updated' }).click();
     expect(onSort).toHaveBeenCalledWith('updated');
+  });
+
+  it('names each sort control "Sort by <column>" and keeps the visible label', () => {
+    renderList();
+
+    const statusButton = screen.getByRole('button', { name: 'Sort by Status' });
+    expect(statusButton.textContent).toContain('Status');
+    expect(statusButton.hasAttribute('aria-sort')).toBe(false);
+
+    const updatedButton = screen.getByRole('button', { name: 'Sort by Updated' });
+    expect(updatedButton.textContent).toContain('Updated');
+    expect(updatedButton.hasAttribute('aria-sort')).toBe(false);
+  });
+
+  it('tells the reader that Status and Updated are sortable, and aria-sort stays on the th', () => {
+    const { container } = renderList();
+
+    const caption = container.querySelector('caption');
+    expect(caption.textContent).toMatch(/Status and\s+Updated columns are sortable/);
+
+    const sorted = container.querySelectorAll('[aria-sort]');
+    expect(sorted.length).toBe(2);
+    for (const node of sorted) {
+      expect(node.tagName).toBe('TH');
+    }
   });
 });
 

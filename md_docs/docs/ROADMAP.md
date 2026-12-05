@@ -45,11 +45,14 @@ passes, what does not and what remains.
   freshness metadata; overview and throughput charts. (complete: `shipmentCountsByStatus` and
   `shipmentThroughputByDay` under `/api/v1/analytics`, bucketed in the requested zone and
   zero-filled per day; every response carries its range, zone, mode and pipeline name.)
-- M8 — Hardening and release gate: cross-tenant authorization matrix, rate limits, CSRF and
-  Origin checks, security headers, session revocation, dependency and secret scans, CI integration
-  tests against a disposable MongoDB service.
+- M8 — Hardening and release gate: cross-tenant authorization matrix, general and login rate
+  limits, CSRF and Origin checks, security headers, session revocation, dependency and secret
+  scans in CI, and CI integration tests against a disposable MongoDB replica set.
+  (implemented: security headers, general and login rate limits, org-switch audit, tenant matrix,
+  dependency vulnerability scan, secret scan, and the freshness-filter contract; the remaining
+  Phase 1 gap is the deferred exception surface, see below.)
 
-Exit (all must hold):
+Exit (must hold before Phase 1 closes; **Phase 1 is not complete yet**):
 
 - An operator can create, inspect and manage sample shipments with map context, and map and list
   selection agree under filtering.
@@ -65,6 +68,10 @@ Exit (all must hold):
   and reports its range, timezone, mode and freshness.
 - Lint, tests, formatting and build pass; no secret appears in built frontend assets; CI runs
   without Atlas credentials.
+- The design gaps in [`DESIGN_GAPS.md`](DESIGN_GAPS.md) are closed or explicitly deferred. As of
+  2026-12-06 the only open entries are **26** (the exception surface, a Phase 1.5 proposal that
+  needs backend acknowledge/resolve commands) and **25** (a standing analytics-contract guard, not
+  a defect). No open `[F]` or `[F+B]` defect remains.
 
 Deferred: real-time delivery (Phase 2), simulation scenario controls and route/hand-off
 visualisation (Phase 3), routing and geocoding providers, and carrier/GPS ingestion. The

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
   DEFAULT_MODE,
   EMPTY_FILTERS,
+  FRESHNESS_OPTIONS,
   TIME_WINDOWS,
   activeFilterCount,
   addViewport,
@@ -83,6 +84,61 @@ test('counts only filters that differ from the live default', () => {
   expect(activeFilterCount({ ...EMPTY_FILTERS, status: 'delayed', window: 'day' })).toBe(2);
   expect(activeFilterCount({ ...EMPTY_FILTERS, mode: 'simulation' })).toBe(1);
   expect(activeFilterCount({ ...EMPTY_FILTERS, mode: '' })).toBe(1);
+  expect(activeFilterCount({ ...EMPTY_FILTERS, freshness: 'stale' })).toBe(1);
+});
+
+describe('freshness filter (FR-MAP-05 / gap 34)', () => {
+  const observed = (minutes) => new Date(NOW - minutes * 60000).toISOString();
+
+  test('sends the freshness parameter only when selected', () => {
+    expect(new URLSearchParams(buildShipmentQuery(EMPTY_FILTERS, NOW)).has('freshness')).toBe(
+      false,
+    );
+    expect(
+      new URLSearchParams(buildShipmentQuery({ ...EMPTY_FILTERS, freshness: 'aging' }, NOW)).get(
+        'freshness',
+      ),
+    ).toBe('aging');
+  });
+
+  test('lists the four documented buckets plus the default', () => {
+    expect(FRESHNESS_OPTIONS.map((option) => option.value)).toEqual([
+      '',
+      'fresh',
+      'aging',
+      'stale',
+      'unknown',
+    ]);
+  });
+
+  test('matches the same buckets the list and markers use', () => {
+    const live = { ...EMPTY_FILTERS };
+    const shipment = (observedAt) => ({
+      id: 'shp-f',
+      reference: 'F-1',
+      status: 'in_transit',
+      mode: 'live',
+      carrierId: null,
+      updatedAt: new Date(NOW).toISOString(),
+      currentLocation: { point: [88.36, 22.57], type: 'gps', observedAt },
+    });
+
+    const fresh = shipment(observed(5));
+    const aging = shipment(observed(60));
+    const stale = shipment(observed(180));
+
+    const match = (freshness, row) => matchesShipmentFilters({ ...live, freshness }, row, NOW);
+
+    expect(match('', fresh)).toBe(true);
+    expect(match('fresh', fresh)).toBe(true);
+    expect(match('aging', fresh)).toBe(false);
+    expect(match('aging', aging)).toBe(true);
+    expect(match('stale', stale)).toBe(true);
+    expect(match('fresh', stale)).toBe(false);
+    expect(match('unknown', shipment(null))).toBe(true);
+    expect(match('unknown', shipment(undefined))).toBe(true);
+    expect(match('unknown', { ...fresh, currentLocation: undefined })).toBe(true);
+  });
 });
 
 test('normalizes references the way the server indexes them', () => {

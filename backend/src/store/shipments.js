@@ -3,6 +3,7 @@ import { HttpError } from '../auth/httpError.js';
 import { ValidationError } from '../domain/validation.js';
 import { validateShipmentInput } from '../domain/shipments.js';
 import { normalizeReference } from '../domain/reference.js';
+import { FRESHNESS_THRESHOLDS_MS } from '../domain/shipmentFilters.js';
 import { toObjectId } from '../lib/ids.js';
 
 export function createShipmentStore(db) {
@@ -169,6 +170,12 @@ export function createShipmentStore(db) {
 
       const capped = Math.min(Math.max(Number(limit) || 200, 1), 500);
       const filter = buildFilter(organization, filters);
+      // A freshness filter already constrains currentLocation (or requires it to
+      // be null). Keep that constraint in `$and` so the viewport box below does
+      // not overwrite it.
+      if (filter.currentLocation) {
+        filter.$and = [{ currentLocation: filter.currentLocation }];
+      }
       filter.currentLocation = {
         $geoWithin: {
           $box: [
@@ -249,6 +256,46 @@ export function createShipmentStore(db) {
           correlationId,
           occurredAt: now,
           metadata: { fromStatus, toStatus },
+        });
+
+        return updated;
+      });
+    },
+
+    async addNote({ organizationId, shipmentId, note, actorId = null, correlationId = null }) {
+      const organization = toObjectId(organizationId);
+      const id = toObjectId(shipmentId);
+      if (!organization || !id) return null;
+
+      return withTransaction(db, async (session) => {
+        const now = new Date();
+        // A note is an operational update: it moves the shipment's updatedAt so
+        // the list order reflects it, without touching status or location.
+        const updated = await shipments.findOneAndUpdate(
+          { _id: id, organizationId: organization },
+          { $set: { updatedAt: now }, $inc: { lastEventSequence: 1 } },
+          { returnDocument: 'after', session },
+        );
+        if (!updated) return null;
+
+        await appendEvent(session, {
+          shipment: updated,
+          eventType: 'shipment.note_added',
+          note,
+          actorId,
+          correlationId,
+          occurredAt: now,
+        });
+
+        await appendAudit(session, {
+          organizationId: organization,
+          actorId,
+          action: 'shipment.note_added',
+          resourceId: id,
+          reason: note,
+          correlationId,
+          occurredAt: now,
+          metadata: {},
         });
 
         return updated;
@@ -364,7 +411,35 @@ function buildFilter(organization, filters) {
     filter.referenceNormalized = { $regex: escapeRegex(normalizeReference(filters.search)) };
   }
 
+  if (filters.freshness) applyFreshness(filter, filters.freshness, new Date());
+
   return filter;
+}
+
+// Classifies from locationObservedAt at the server's clock, mirroring
+// freshnessState() in frontend/src/map/markers.js. A shipment without a
+// current location, or with a location but no observation time, is `unknown`.
+function applyFreshness(filter, freshness, now) {
+  if (freshness === 'unknown') {
+    filter.$or = [{ currentLocation: null }, { locationObservedAt: null }];
+    return;
+  }
+
+  const agingCutoff = new Date(now.getTime() - FRESHNESS_THRESHOLDS_MS.aging);
+  const staleCutoff = new Date(now.getTime() - FRESHNESS_THRESHOLDS_MS.stale);
+  filter.currentLocation = { $ne: null };
+
+  if (freshness === 'fresh') {
+    filter.locationObservedAt = { $gte: agingCutoff };
+    return;
+  }
+
+  if (freshness === 'aging') {
+    filter.locationObservedAt = { $gte: staleCutoff, $lt: agingCutoff };
+    return;
+  }
+
+  filter.locationObservedAt = { $lt: staleCutoff };
 }
 
 function escapeRegex(value) {

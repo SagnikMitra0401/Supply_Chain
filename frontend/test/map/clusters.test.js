@@ -106,8 +106,8 @@ describe('cluster breakdown and rings', () => {
     );
 
     expect(ring.startsWith('conic-gradient(from -90deg, ')).toBe(true);
-    expect(ring).toContain('var(--delayed) 0.00% 50.00%');
-    expect(ring).toContain('var(--in-transit) 50.00% 100.00%');
+    expect(ring).toContain('var(--status-delayed) 0.00% 50.00%');
+    expect(ring).toContain('var(--status-in-transit) 50.00% 100.00%');
   });
 
   it('falls back to a token when nothing is inside', () => {

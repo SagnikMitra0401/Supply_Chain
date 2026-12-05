@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  addShipmentNote,
   assignShipmentCarrier,
   changeShipmentStatus,
   checkReadiness,
@@ -22,13 +23,12 @@ import {
 import { isRateLimited } from './api/rateLimit.js';
 import { clampMode } from './session/allowedModes.js';
 import { switchErrorMessage } from './session/organizationSwitch.js';
-import { toStatusView } from './health/status.js';
 import MapView from './map/MapView.jsx';
 import ShipmentList from './map/ShipmentList.jsx';
 import ShipmentDetail from './map/ShipmentDetail.jsx';
 import ShipmentCreate from './map/ShipmentCreate.jsx';
 import FilterBar from './map/FilterBar.jsx';
-import SessionBar from './session/SessionBar.jsx';
+import Header from './shell/Header.jsx';
 import LoginScreen from './session/LoginScreen.jsx';
 import {
   EMPTY_FILTERS,
@@ -58,7 +58,17 @@ const CARRIER_WRITE_ROLES = new Set(['org_admin', 'ops_manager']);
 const EMPTY_DRAFT = { active: false, step: null, origin: null, destination: null };
 const analyticsTimeZone = browserTimeZone();
 // An operator creates live shipments unless they deliberately choose simulation.
-const EMPTY_FORM = { reference: '', mode: 'live', expectedDeliveryAt: '' };
+const EMPTY_FORM = { reference: '', mode: 'live', expectedDeliveryAt: '', carrierId: '' };
+
+function dedupeEvents(events) {
+  const seen = new Set();
+  return events.filter((event) => {
+    const key = event.id ?? `${event.sequence}-${event.occurredAt}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 export default function App() {
   const [readiness, setReadiness] = useState(null);
@@ -95,6 +105,7 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState(null);
   const [createNotice, setCreateNotice] = useState(null);
+  const [actionNotice, setActionNotice] = useState(null);
   const [analyticsDays, setAnalyticsDays] = useState(DEFAULT_ANALYTICS_DAYS);
   const [analyticsOverview, setAnalyticsOverview] = useState(null);
   const [analyticsThroughput, setAnalyticsThroughput] = useState(null);
@@ -106,6 +117,16 @@ export default function App() {
   const [hubsError, setHubsError] = useState(null);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState(null);
+  const [pollTick, setPollTick] = useState(0);
+  const [mobileView, setMobileView] = useState('map');
+
+  const activeOrganization =
+    session?.organizations?.find(
+      (organization) => organization.id === session.activeOrganizationId,
+    ) ?? null;
+  const canReadAudit = Boolean(activeOrganization && AUDIT_ROLES.has(activeOrganization.role));
+  const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null;
+  const selectedStamp = selected?.updatedAt ?? null;
 
   const refreshReadiness = useCallback(async () => {
     setPending(true);
@@ -118,6 +139,20 @@ export default function App() {
     const interval = setInterval(refreshReadiness, POLL_INTERVAL_MS);
     return () => clearInterval(interval);
   }, [refreshReadiness]);
+
+  // The workspace has no push channel: it polls the same read endpoints a
+  // manual refresh would. The header says "poll 15s" so this never reads as a
+  // live carrier feed (FR-RT-06).
+  useEffect(() => {
+    if (!session) return undefined;
+
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      setPollTick((previous) => previous + 1);
+    }, POLL_INTERVAL_MS);
+
+    return () => clearInterval(timer);
+  }, [session]);
 
   const refreshCarriers = useCallback(async () => {
     const response = await listCarriers();
@@ -191,12 +226,6 @@ export default function App() {
     });
   }, [session]);
 
-  const activeOrganization =
-    session?.organizations?.find(
-      (organization) => organization.id === session.activeOrganizationId,
-    ) ?? null;
-  const canReadAudit = Boolean(activeOrganization && AUDIT_ROLES.has(activeOrganization.role));
-
   useEffect(() => {
     const timer = setTimeout(() => {
       setFilters((previous) =>
@@ -229,7 +258,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [query, session]);
+  }, [query, session, pollTick]);
 
   useEffect(() => {
     if (!session || !viewport) {
@@ -252,13 +281,13 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [mapQuery, session, viewport]);
+  }, [mapQuery, session, viewport, pollTick]);
 
   const readEvents = useCallback(async (shipmentId) => {
     const response = await listShipmentEvents(shipmentId);
 
     return {
-      events: response.ok ? (response.body?.events ?? []) : [],
+      events: response.ok ? dedupeEvents(response.body?.events ?? []) : [],
       error: response.ok ? null : errorMessage(response),
     };
   }, []);
@@ -294,7 +323,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, session, readEvents]);
+  }, [selectedId, selectedStamp, session, readEvents]);
 
   useEffect(() => {
     if (!selectedId || !session || !canReadAudit) {
@@ -318,7 +347,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, session, canReadAudit, readAudit]);
+  }, [selectedId, selectedStamp, session, canReadAudit, readAudit]);
 
   const analyticsQuery = useMemo(
     () =>
@@ -414,6 +443,8 @@ export default function App() {
     setForm(EMPTY_FORM);
     setCreateError(null);
     setCreateNotice(null);
+    setActionNotice(null);
+    setMobileView('map');
     await Promise.all([refreshCarriers(), refreshHubs()]);
   };
 
@@ -459,11 +490,13 @@ export default function App() {
     setForm(EMPTY_FORM);
     setCreateError(null);
     setCreateNotice(null);
+    setActionNotice(null);
     setSwitchError(null);
     setSwitching(false);
     setHubs([]);
     setHubsAvailable(true);
     setHubsError(null);
+    setMobileView('map');
   };
 
   const handleSwitchOrganization = async (organizationId) => {
@@ -487,6 +520,7 @@ export default function App() {
 
     setSession(response.body);
     setSessionError(null);
+    setSwitchError(null);
     setFilters(EMPTY_FILTERS);
     setSearchDraft('');
     setViewport(null);
@@ -503,6 +537,7 @@ export default function App() {
     setForm(EMPTY_FORM);
     setCreateError(null);
     setCreateNotice(null);
+    setActionNotice(null);
     setAnalyticsDays(DEFAULT_ANALYTICS_DAYS);
     setAnalyticsOverview(null);
     setAnalyticsThroughput(null);
@@ -532,16 +567,31 @@ export default function App() {
     setSearchDraft('');
   };
 
+  const handleShowExceptions = () => {
+    setFilters((previous) => ({
+      ...previous,
+      status: previous.status === 'exception' ? '' : 'exception',
+    }));
+  };
+
   const startCreate = () => {
     setDraft({ active: true, step: 'origin', origin: null, destination: null });
     setForm(EMPTY_FORM);
     setCreateError(null);
     setCreateNotice(null);
+    setMobileView('detail');
   };
 
   const cancelCreate = () => {
     setDraft(EMPTY_DRAFT);
     setCreateError(null);
+    // The rail is a tab below the three-pane breakpoint; cancelling should hand
+    // the workspace back to the map rather than leave an empty details tab.
+    setMobileView('map');
+  };
+
+  const handlePickStep = (step) => {
+    setDraft((previous) => (previous.active ? { ...previous, step } : previous));
   };
 
   const handleMapPick = useCallback((latlng) => {
@@ -581,6 +631,7 @@ export default function App() {
         origin: draft.origin,
         destination: draft.destination,
         expectedDeliveryAt: form.expectedDeliveryAt,
+        carrierId: form.carrierId,
       });
     } catch (error) {
       setCreateError(error.message);
@@ -608,7 +659,7 @@ export default function App() {
     if (visible) {
       setShipments((previous) => [created, ...previous.filter((row) => row.id !== created.id)]);
       setSelectedId(created.id);
-      setCreateNotice(null);
+      setCreateNotice(`Created ${created.reference} as ${created.mode}.`);
     } else {
       setSelectedId(null);
       setCreateNotice(
@@ -618,11 +669,15 @@ export default function App() {
 
     setDraft(EMPTY_DRAFT);
     setForm(EMPTY_FORM);
+    setMobileView('map');
+    // The created row is already inserted above. Refetching the list now would
+    // race the optimistic row and can clear the selection before the server's
+    // list includes it; the next poll reconciles instead.
     await refreshAnalytics();
   };
 
-  const applyMutation = async (mutate) => {
-    if (!selectedId) return;
+  const applyMutation = async (mutate, successMessage) => {
+    if (!selectedId) return false;
 
     setMutating(true);
     setMutationError(null);
@@ -632,7 +687,7 @@ export default function App() {
     if (!response.ok) {
       setMutating(false);
       setMutationError(errorMessage(response));
-      return;
+      return false;
     }
 
     const updated = response.body;
@@ -650,14 +705,25 @@ export default function App() {
     setAuditEntries(auditHistory.entries);
     setAuditError(auditHistory.error);
     setMutating(false);
+    if (successMessage) setActionNotice(successMessage);
     await refreshAnalytics();
+    return true;
   };
 
   const handleStatusChange = (status, note) =>
-    applyMutation((shipmentId) => changeShipmentStatus(shipmentId, status, note));
+    applyMutation(
+      (shipmentId) => changeShipmentStatus(shipmentId, status, note),
+      'Status updated.',
+    );
 
   const handleAssignCarrier = (carrierId, note) =>
-    applyMutation((shipmentId) => assignShipmentCarrier(shipmentId, carrierId, note));
+    applyMutation(
+      (shipmentId) => assignShipmentCarrier(shipmentId, carrierId, note),
+      'Carrier assignment updated.',
+    );
+
+  const handleAddNote = (note) =>
+    applyMutation((shipmentId) => addShipmentNote(shipmentId, note), 'Operational note added.');
 
   const handleCreateCarrier = async (name) => {
     setCarrierCreating(true);
@@ -700,40 +766,36 @@ export default function App() {
   const canWriteCarriers = Boolean(
     activeOrganization && CARRIER_WRITE_ROLES.has(activeOrganization.role),
   );
-  const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null;
-  const view = toStatusView(readiness);
   const filterCount = activeFilterCount(filters);
   const emptyNote =
     filterCount > 0
-      ? 'No shipments match these filters.'
+      ? 'No shipments match these filters. Clear them to widen the view.'
       : 'No shipments in this organization yet. Create the first one from the map.';
   const pickMode = draft.active && (draft.step === 'origin' || draft.step === 'destination');
   const fetchedLabel = describeDataFetch(fetchedAt);
   const sortedShipments = sortShipments(shipments, sort);
-
   const mapList = buildMapList(mapShipments, selected);
+  const exceptionCount = shipments.filter((shipment) => shipment.status === 'exception').length;
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div>
-          <h1 className="title">Supply Chain Control Tower</h1>
-          <p className="subtitle">Map-first shipment workspace</p>
-        </div>
-        <div className="topbar__status">
-          <span className={`badge badge--${view.tone}`}>{view.label}</span>
-          <button type="button" className="retry" onClick={refreshReadiness} disabled={pending}>
-            {pending ? 'Checking…' : 'Check again'}
-          </button>
-        </div>
-      </header>
-
-      <SessionBar
+    <div className={filters.mode === 'simulation' ? 'app app--simulation' : 'app'}>
+      <Header
         session={session}
-        error={switchError ?? sessionError}
+        activeOrganization={activeOrganization}
+        readiness={readiness}
+        pending={pending}
+        fetchedAt={fetchedAt}
+        syncError={shipmentsError}
+        exceptionCount={exceptionCount}
+        mode={filters.mode}
+        canCreate={canMutate}
         switching={switching}
+        switchError={switchError ?? sessionError}
+        onCreate={startCreate}
         onSignOut={handleSignOut}
         onSwitchOrganization={handleSwitchOrganization}
+        onRefresh={refreshReadiness}
+        onShowExceptions={handleShowExceptions}
       />
 
       <FilterBar
@@ -748,40 +810,76 @@ export default function App() {
         onClear={handleClearFilters}
       />
 
-      {canMutate ? (
-        <ShipmentCreate
-          draft={draft}
-          form={form}
-          creating={creating}
-          error={createError}
-          notice={createNotice}
-          session={session}
-          onStart={startCreate}
-          onCancel={cancelCreate}
-          onFormChange={updateForm}
-          onSubmit={handleSubmit}
-        />
+      <div className="mobilebar" role="group" aria-label="Workspace view">
+        {[
+          { id: 'map', label: 'Map' },
+          { id: 'list', label: 'Shipments' },
+          { id: 'detail', label: draft.active ? 'New shipment' : 'Details' },
+        ].map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            className="mobilebar__tab"
+            aria-pressed={mobileView === option.id}
+            onClick={() => setMobileView(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+
+      {mapError || mapTruncated || (!mapError && hubsError) ? (
+        <div className="banners">
+          {mapError ? (
+            <p className="banner banner--warning" role="status">
+              {mapError}
+            </p>
+          ) : null}
+          {!mapError && hubsError ? (
+            <p className="banner banner--warning" role="status">
+              {hubsError}
+            </p>
+          ) : null}
+          {!mapError && mapTruncated ? (
+            <p className="banner" role="status">
+              Showing the first 200 shipments in view. Zoom in to narrow the viewport.
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
-      {mapError ? (
-        <p className="feedback feedback--warning" role="status">
-          {mapError}
-        </p>
+      {createNotice || actionNotice ? (
+        <div className="toasts">
+          {createNotice ? (
+            <div className="toast toast--notice" role="status">
+              <span>{createNotice}</span>
+              <button
+                type="button"
+                className="toast__close"
+                aria-label="Dismiss creation notice"
+                onClick={() => setCreateNotice(null)}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+          {actionNotice ? (
+            <div className="toast toast--success" role="status">
+              <span>{actionNotice}</span>
+              <button
+                type="button"
+                className="toast__close"
+                aria-label="Dismiss update notice"
+                onClick={() => setActionNotice(null)}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
-      {!mapError && hubsError ? (
-        <p className="feedback feedback--warning" role="status">
-          {hubsError}
-        </p>
-      ) : null}
-
-      {!mapError && mapTruncated ? (
-        <p className="feedback feedback--notice" role="status">
-          Showing the first 200 shipments in view. Zoom in to narrow the viewport.
-        </p>
-      ) : null}
-
-      <div className="workspace">
+      <main className="workspace" data-view={mobileView}>
         <ShipmentList
           shipments={sortedShipments}
           selectedId={selectedId}
@@ -789,6 +887,7 @@ export default function App() {
           emptyNote={shipmentsError ?? emptyNote}
           sort={sort}
           onSort={handleSort}
+          carriers={carriers}
         />
         <div className="workspace__map">
           <MapView
@@ -804,31 +903,51 @@ export default function App() {
             onViewportChange={handleViewportChange}
           />
         </div>
-        <ShipmentDetail
-          shipment={selected}
-          events={events}
-          eventsLoading={eventsLoading}
-          eventsError={eventsError}
-          audit={{ entries: auditEntries, loading: auditLoading, error: auditError }}
-          canReadAudit={canReadAudit}
-          carriers={carriers}
-          carriersError={carriersError}
-          carrierAdmin={
-            canWriteCarriers
-              ? {
-                  creating: carrierCreating,
-                  error: carrierFormError,
-                  onCreate: handleCreateCarrier,
-                }
-              : null
-          }
-          canUpdate={canMutate}
-          busy={mutating}
-          error={mutationError}
-          onStatusChange={handleStatusChange}
-          onAssignCarrier={handleAssignCarrier}
-        />
-      </div>
+        <div className="rail">
+          {canMutate && draft.active ? (
+            <ShipmentCreate
+              draft={draft}
+              form={form}
+              creating={creating}
+              error={createError}
+              notice={createNotice}
+              session={session}
+              carriers={carriers}
+              onCancel={cancelCreate}
+              onFormChange={updateForm}
+              onPickStep={handlePickStep}
+              onSubmit={handleSubmit}
+            />
+          ) : (
+            <ShipmentDetail
+              shipment={selected}
+              events={events}
+              eventsLoading={eventsLoading}
+              eventsError={eventsError}
+              audit={{ entries: auditEntries, loading: auditLoading, error: auditError }}
+              canReadAudit={canReadAudit}
+              carriers={carriers}
+              carriersError={carriersError}
+              carrierAdmin={
+                canWriteCarriers
+                  ? {
+                      creating: carrierCreating,
+                      error: carrierFormError,
+                      onCreate: handleCreateCarrier,
+                    }
+                  : null
+              }
+              canUpdate={canMutate}
+              busy={mutating}
+              error={mutationError}
+              onStatusChange={handleStatusChange}
+              onAssignCarrier={handleAssignCarrier}
+              onAddNote={handleAddNote}
+              onClear={() => handleSelect(null)}
+            />
+          )}
+        </div>
+      </main>
 
       <AnalyticsPanel
         overview={analyticsOverview}
@@ -844,11 +963,17 @@ export default function App() {
       />
 
       <footer className="footer">
-        <span>{view.detail}</span>
-        <span className="footer__meta">{fetchedLabel}</span>
+        <span className="footer__signal">
+          <span className={`footer__dot footer__dot--${shipmentsError ? 'bad' : 'good'}`} />
+          {fetchedLabel}
+        </span>
         <span className="footer__meta">
-          {activeOrganization ? `${activeOrganization.name} · ${activeOrganization.role} · ` : ''}
-          Database check: {readiness?.checks?.mongodb?.status === 'ok' ? 'ok' : 'unavailable'}
+          {activeOrganization ? `${activeOrganization.name} · ${activeOrganization.role}` : '—'}
+        </span>
+        <span className="footer__meta">
+          API {readiness?.reachable ? 'reachable' : 'not reachable'} · DB{' '}
+          {readiness?.checks?.mongodb?.status === 'ok' ? 'ready' : 'unavailable'}
+          {filters.mode === 'simulation' ? ' · simulated view' : ''}
         </span>
       </footer>
     </div>

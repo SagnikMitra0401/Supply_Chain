@@ -9,6 +9,15 @@ import {
 
 const SEARCH_MAX_LENGTH = 64;
 
+// Must stay equal to frontend/src/map/markers.js FRESHNESS_THRESHOLDS_MS so the
+// filter and the marker ring classify the same shipment the same way.
+export const FRESHNESS_THRESHOLDS_MS = Object.freeze({
+  aging: 15 * 60 * 1000,
+  stale: 2 * 60 * 60 * 1000,
+});
+
+export const FRESHNESS_STATES = Object.freeze(['fresh', 'aging', 'stale', 'unknown']);
+
 export function parseShipmentFilters(query = {}) {
   return {
     status: optionalEnum(query.status, SHIPMENT_STATUSES, 'status'),
@@ -16,6 +25,7 @@ export function parseShipmentFilters(query = {}) {
     carrierId: parseOptionalId(query.carrierId, 'carrierId'),
     updatedAfter: parseOptionalDate(query.updatedAfter, 'updatedAfter'),
     updatedBefore: parseOptionalDate(query.updatedBefore, 'updatedBefore'),
+    freshness: optionalEnum(query.freshness, FRESHNESS_STATES, 'freshness'),
     search:
       query.search === undefined || query.search === ''
         ? null

@@ -4,7 +4,10 @@ export const TILE_PROVIDERS = Object.freeze({
   openfreemap: Object.freeze({
     id: 'openfreemap',
     kind: 'vector',
-    styleUrl: 'https://tiles.openfreemap.org/styles/liberty',
+    // The dark style is the product basemap: the workspace is a dark operations
+    // surface, and inverting a light style lost road hierarchy and shifted the
+    // palette. The raster fallback below stays light and is labelled.
+    styleUrl: 'https://tiles.openfreemap.org/styles/dark',
     attribution: 'OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors',
     maxZoom: 19,
   }),

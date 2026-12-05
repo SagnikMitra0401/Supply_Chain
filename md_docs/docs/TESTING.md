@@ -80,7 +80,8 @@ Use k6 or another maintained load-testing tool. Do not run aggressive tests agai
 - NoSQL injection attempts.
 - Rate-limit bypass and brute-force resistance. Covered by
   `backend/test/http/rateLimit.test.js` (burst rejected, per-session isolation) and the login
-  limiter test in `backend/test/auth/auth-api.test.js`.
+  limiter tests in `backend/test/auth/loginRateLimit.test.js` (failure-only lockout, successful
+  sign-ins never lock, reset after success) plus `backend/test/auth/auth-api.test.js`.
 - Response security headers. Covered by `backend/test/http/securityHeaders.test.js`.
 - WebSocket room/subscription authorization.
 - Webhook signature and replay tests.
@@ -101,3 +102,21 @@ Do not release a phase unless:
 - Rollback path is known.
 - Logs and health checks work.
 - Known platform limitations are documented.
+
+## 7. How the suites are run
+
+All suites run against a **replica set** because shipment mutations use multi-document
+transactions. An Atlas cluster is a replica set and needs no Docker; `docker compose` is an
+equivalent local alternative. Tests never touch a database whose name does not end in
+`_test`.
+
+- `backend`: `npm test` (Node's built-in runner). The test helper rewrites the database name
+  to `<base>_<label>_test`, so every test file is isolated. Set `MONGODB_URI` and
+  `NODE_ENV=test`. Last observed: **194 passed, 0 skipped** against the Atlas replica set.
+- `frontend`: `npm test` (Vitest). Last observed: **204 passed** across 29 files, including
+  the design-token tests (`test/design/`) and the component tests (`test/components/`).
+- `e2e`: Playwright click tests against the real API, the real frontend and a disposable
+  Atlas database named `supply_chain_e2e_test`. Seed it with `npm run seed`, start the API
+  on `:4000` and the frontend on `:5173`, then `npx playwright test`. See `e2e/README.md`
+  for the exact commands. Last observed: **22 passed** across `batch2`, `workspace` and
+  `visual` specs, no Docker.

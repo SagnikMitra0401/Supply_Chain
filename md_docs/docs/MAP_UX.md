@@ -1,295 +1,106 @@
 # Map-First UX and Interaction Contract
 
+> Owner of visual tokens, contrast, typography, and anti-slop rules: [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md).
+> This document owns what the operator can do, how the three-pane workspace behaves, and how map, list, and detail stay synchronized.
+
+---
+
 ## 1. Core principle
 
-The map is the main operational canvas. It must carry meaningful state and support shipment workflows. It is not a decorative background behind a generic admin dashboard.
+The **map is the primary operational canvas**, occupying ~55–65% of the desktop workspace width and the majority of its height. Every shipment workflow either originates from a selected map entity or displays and confirms its geographic effect on the map before committing.
 
-Every shipment operation must either:
-- originate from a selected map entity; or
-- display/confirm the geographic effect on the map before committing.
+Never plot a shipment at a fabricated coordinate when its location is unknown; display it in the navigation list with `"No location reported"` and focusable keyboard access.
 
-## 2. Main layout
+---
 
-Suggested desktop layout:
-- Top bar: organization, environment/mode indicator, global search, connection health, user menu.
-- Left rail/panel: filters, saved views, shipment/exception lists.
-- Main canvas: interactive map.
-- Right detail panel: selected shipment, timeline, carrier, route, exception and allowed actions.
-- Bottom/secondary area: optional time playback or event stream.
+## 2. Three-pane workspace and chrome
 
-Responsive layout may collapse panels, but must preserve map access and selected-entity context.
+### 2.1 Compact global header
+A single 48px row containing:
+- **Product identity & organization:** Brand mark/name, active organization (with switcher when the user has multiple memberships), user identity, and role badge.
+- **4-part connection & health telemetry:** Separate, honest indicators for:
+  1. **API** availability (`/health`, `/ready`)
+  2. **Database** readiness (`mongodb` check)
+  3. **Real-time / push** state (`poll 15s` in Phase 1; WebSocket state in Phase 2 — never fake a live stream)
+  4. **Last successful sync** age, plus manual re-check
+- **Operational shortcuts:** Persistent `SIMULATION` flag when viewing simulated or combined data, active exception count shortcut, and primary `New shipment` action (permission-gated).
 
-## 3. Map layers
+### 2.2 Unified filter toolbar
+A single 42px row supporting combined filtering without per-filter cards:
+- Debounced **reference search**.
+- **Status**, **carrier**, **tracking mode** (`live`, `simulation`, `all` — respecting server `allowedModes`), **updated time window**, and (when supported) **exception / freshness** filters.
+- Active filter count, `matched` vs `in view` shipment counts, and a one-click `Clear` action.
+- Selection is preserved when a filter change still includes the selected shipment, and cleared when the selected shipment is filtered out.
 
-Initial layers:
-- Shipment current/last-known location.
-- Origin and destination.
-- Route polyline (planned vs observed where data exists).
-- Carrier/vehicle location only when separately verified.
-- Warehouses, hubs and distribution centres.
-- Geofences (later phase).
-- Exception markers.
-- Optional traffic/weather overlays only when a licensed provider is integrated.
+### 2.3 Left: Shipment navigation panel
+- Displays total matched count, sortable headers (`Status`, `Updated` with `aria-sort` on `<th>` only and explicit `"Sort by <column>"` accessible names), and compact rows.
+- Each row shows: **reference**, **status** (colour + glyph + label), **origin → destination** subline, **freshness** (compact age + full `title`), **carrier** (at wide widths), **updated timestamp**, `SIM` chip when simulated, and an exception accent bar when in exception state.
+- Selecting a row highlights it, pans/focuses the map when coordinates exist, highlights its route, and updates the right detail rail.
 
-## 4. Location semantics
+### 2.4 Centre: Dominant map workspace
+- Renders shipment markers (with status colour/glyph, freshness ring, dashed simulation ring), screen-space status-split clusters, neutral hub square outlines (toggleable), and routes (`plannedRoute` `LineString` in `--accent`, or a labelled neutral dashed endpoint connector when no geometry exists).
+- Hovering shows a concise tooltip; selecting a marker or cluster opens a **single compact map overlay** (reference, status, last known position, freshness — never scattered floating boxes).
+- Controls (`Fit`, `Hubs`, zoom) sit in a dedicated strip; the collapsible single-column `<details>` legend sits bottom-left with a height cap so it never overlaps map controls.
 
-Every displayed location must have a type:
-- `gps`: device-reported position.
-- `carrier_scan`: scan location at a known facility.
-- `operator_reported`: manually entered/verified location.
-- `estimated`: model or route-derived estimate.
-- `simulated`: generated by simulation.
-- `unknown`: no valid position.
+### 2.5 Right: Structured shipment details rail
+Organized into clearly separated sections without awkward nested scrolling:
+1. **Shipment overview:** Reference, status, carrier, tracking mode, origin, destination, last known position/source, last update timestamp, and freshness.
+2. **Route information:** Origin/destination, planned route distance/geometry status, actual route if recorded, and ETA only when reliable data exists.
+3. **Shipment timeline:** Chronological events (creation, pickup, transit, delays, exceptions, delivery, notes) showing **occurrence time**, **ingestion/received time**, **source**, and **location** when present.
+4. **Purposeful operational actions:** Grouped action area respecting server permissions:
+   - Guarded status transitions (with confirmation for destructive states like `cancelled`).
+   - Operational note submission (`POST /api/v1/shipments/:id/notes`).
+   - Carrier assignment/reassignment and inline carrier creation.
+   - Audit trail inspection (role-gated).
 
-Display:
-- source label,
-- observed timestamp,
-- freshness state,
-- accuracy if available,
-- simulation/live badge.
+### 2.6 Bottom: Non-intrusive analytics strip & drawer
+- 50px strip showing KPI counts (`Total`, `Delivered`, `Delayed`, `Exceptions`), date range (`7d` / `14d` / `30d`), timezone, freshness, and named MongoDB aggregation pipelines.
+- `Show charts` opens a fixed drawer above the strip without resizing the map; closes on `Escape` or toggle.
 
-Never animate a carrier-scan location as if it were a continuous GPS trace.
+---
 
-## 5. Shipment actions
+## 3. Map-centric New Shipment workflow
 
-### Create shipment
-1. Operator opens create action.
-2. Map enters origin-selection mode.
-3. Operator searches a place or selects a map point.
-4. Map enters destination-selection mode.
-5. Operator selects destination.
-6. Route preview is shown if routing provider is configured.
-7. Operator enters shipment reference and optional carrier/expected delivery.
-8. Server validates and creates shipment.
-9. New shipment appears on map and in linked list.
+- Clicking `New shipment` replaces the right detail rail with the structured create workflow (never a full-width banner pushing the map down).
+- **3-step flow:** (1) Pick **origin** on the map, (2) Pick **destination** on the map, (3) Enter or generate **reference**, choose **mode** (respecting `allowedModes`, defaulting to `live`), optional **carrier** and **expected delivery**, review route preview/direct distance, and submit. The step indicator labels these Route → Details → Confirm; points are chosen by clicking the map, not by typing coordinates.
+- On success, the shipment persists via `POST /api/v1/shipments`, appears in list and map, and opens in the detail rail.
 
-### Assign/reassign carrier
-1. Select shipment marker or route.
-2. Detail panel opens and map highlights the shipment.
-3. Choose carrier in the selected shipment context.
-4. Show any relevant route/coverage warning.
-5. Confirm; server authorizes and records audit event.
-6. Map and timeline update.
+---
 
-### Reroute
-1. Select shipment.
-2. Show current planned route.
-3. Operator proposes route/waypoints geographically.
-4. Show old/new route comparison and any available distance/ETA differences.
-5. Confirm with reason.
-6. Record route-change event and audit record.
-7. Do not invoke a real carrier route-change API until an approved adapter and authorization flow exist.
+## 4. Location semantics & freshness thresholds
 
-### Exception handling
-1. Select exception marker or exception list item.
-2. Focus map on affected shipment/segment/hub.
-3. Show evidence, event history and freshness.
-4. Operator acknowledges, assigns owner or resolves with a reason.
-5. Record state transition and audit trail.
+Every displayed location carries a source type (`gps`, `carrier_scan`, `operator_reported`, `estimated`, `simulated`, `unknown`), observed timestamp, and freshness state:
+- `fresh`: ≤ 15 min (no marker ring)
+- `aging`: 15 min – 2 h (1px outer ring)
+- `stale`: > 2 h (dashed outer ring)
+- `unknown`: no `locationObservedAt` (never plotted)
 
-## 6. Map controls
+Thresholds live in one shared constant (`FRESHNESS_THRESHOLDS_MS` in `frontend/src/map/markers.js`) driving both markers and list labels.
 
-- Zoom, pan, fit selected route, fit filtered shipments.
-- Search shipment reference, hub, place or carrier.
-- Filter by status, carrier, event freshness, exception, time window and mode.
-- Cluster dense markers.
-- Toggle layers.
-- Legend and accessible marker list.
-- Map/list selection synchronization.
-- Clear selected state and reset view.
-- Display current connection health and data freshness.
+---
 
-### 6.1 Data mode default
+## 5. Real-time & simulation UX contracts
 
-The operational map, shipment list and analytics default to `live`. Simulation is included only
-when the operator explicitly selects the simulation mode; "All modes" is a deliberate third
-choice. Selecting a shipment and then widening the mode filter keeps that shipment selected while
-it still matches. If a filter removes the selected shipment, the selection and detail panel clear
-rather than pointing at a row that is no longer present.
+- **Honest connection state (Phase 1 vs Phase 2):** Until Phase 2 Socket.IO delivery is wired, the workspace polls every 15s and explicitly states `"updates are not pushed"`. When Phase 2 Socket.IO is active, the Push indicator reflects live socket connection, disconnection, and cursor-based resync.
+- **Simulation isolation:** Operational views default to `live`. Selecting `simulation` or `all` displays the persistent header `SIMULATION` flag alongside per-row `SIM` chips and dashed marker rings.
 
-### 6.2 Fetch time, not push state
+---
 
-Until the Phase 2 event pipeline and Socket.IO delivery exist, the workspace must not show a
-connection or "live updates" indicator. It shows when the rows were last fetched and states that
-updates are not pushed. `FR-RT-06` (connection state and last update time) is satisfied only when
-a real transport exists.
+## 6. Verified layout & accessibility budgets
 
-### 6.3 Findings on status and freshness
-
-Status, freshness and mode are three orthogonal encodings and must never be merged into one colour
-(`DESIGN_SYSTEM.md` §3.4–§3.6). Freshness is windowed to `fresh` (≤ 15 min), `aging` (15 min – 2 h),
-`stale` (> 2 h) and `unknown` (no observation, never plotted); the same thresholds drive the marker
-ring and the list text so the two cannot disagree.
-
-### 6.4 List as the keyboard path
-
-The shipment list is a table with reference, status, freshness, carrier and updated columns,
-sortable by status and update time (`aria-sort` on the active column). It is the complete keyboard
-path to every shipment, including those with no location, because map markers are not individually
-focusable. Selecting a row selects the same shipment for the detail panel and the map.
-
-`aria-sort` belongs on the `<th>` only; the button inside a sortable header never carries it
-(ARIA 1.2 restricts it to `columnheader`/`rowheader`), and the direction glyph is `aria-hidden`.
-
-### 6.4.2 Legend column budget
-
-The legend is a **single column**, not two. Measured in Chrome with the app font stack: the longest
-label, `Unknown (not plotted)`, is 111px wide, while two columns inside a 194px legend left only
-~89px of text per column. That clipped 44px of content (`scrollWidth 236 > clientWidth 192`) and
-added a horizontal scrollbar, hiding exactly the freshness and mode wording `FR-MAP-06` requires.
-
-A single column needs 144px border-box (111 text + 10 dot + 5 gap + 16 padding + 2 border). The
-legend is 168px wide, giving every label full meaning with no abbreviation. Widening the legend was
-rejected: at 1280x720 it was already 34% of the map width, and a wider box would have broken the
-"no more than about a third of the map" rule; one column brought it to 30%.
-
-Labels are capped at 24 characters so they fit the 150px content box at 11px. `legendLabels()` and
-`estimatedLabelWidth()` in `frontend/src/map/markers.js` make that budget testable without layout;
-the unit test is `frontend/test/map/legendBudget.test.js`. A new legend label must pass that test
-before it ships.
-
-### 6.4.3 Legend never covers the map controls
-
-The legend is anchored to the bottom-left and grows upward (it is single-column
-for the width reason above). The Fit and Hubs buttons sit in a strip at the top
-of the same column (`top: 72px`, `26px` tall). Once the legend grew tall enough
-— which happens when the map is short, e.g. an empty result list — its top edge
-crossed the strip, so `elementFromPoint` at the centre of the hubs toggle
-resolved to legend content and the toggle could not be clicked.
-
-The fix caps the legend instead of reordering the UI, because a height cap is
-the smallest change that keeps the legend single-column, keeps the buttons where
-operators already look for map controls, and touches no semantics. The cap is
-`map height − (control top 72 + control height 26 + gap 8 + bottom inset 24)`,
-so the legend always stops 8px below the strip and keeps `overflow-y: auto` for
-the rare short map. The four values are the CSS custom properties
-`--map-control-top`, `--map-control-height`, `--map-control-gap` and
-`--map-legend-inset`; the controls and the legend both read them.
-
-jsdom has no layout, so the rule lives twice by value: `LEGEND_CONTROL_ZONE` /
-`legendMaxHeight()` in `frontend/src/map/markers.js`, and the CSS tokens.
-`frontend/test/map/legendControlZone.test.js` parses the tokens out of
-`styles.css` and fails if they drift from the JavaScript constant, so a future
-edit to either side cannot silently reopen the collision. The pixel proof
-(no rectangle intersection, `elementFromPoint` resolves to the button, and
-`scrollWidth <= clientWidth`) is `e2e/tests/batch2.spec.js` ›
-"legend never covers the hub toggle".
-
-### 6.4.4 The shell fits the viewport
-
-At 1280x720 the page used to scroll: the map's bottom edge sat at y=942 while
-the viewport is 720 tall. The cause was not one oversized block but the absence
-of a definite shell height. `.app` set `min-height: 100vh` only, so the workspace
-row's `flex: 1` had nothing to divide; the row was sized by its tallest child
-(the shipment table), the map inherited that height through `height: 100%`, and
-the analytics panel then stacked below it. A longer result list made the whole
-page taller.
-
-The shell is now a viewport-height flex column: `html`, `body` and `#root` are
-`height: 100%`, `.app` is `height: 100dvh` with `overflow: hidden`, the workspace
-row is `flex: 4 1 0` with `min-height: 0` and `grid-template-rows: minmax(0, 1fr)`,
-and the analytics panel is `flex: 1 1 0` with its own scroll. Nothing uses
-`calc(100vh - Npx)`.
-
-Measured after the change (real Chrome, 1280x720 / 1024x768 / 1440x900 /
-1600x1000): `scrollHeight` equals `innerHeight` at all four sizes, the map is the
-largest element, and the list scrolls internally with 27 rows loaded.
-
-Two details matter and are easy to lose:
-
-- The list, detail and analytics panels are `position: relative`. Their
-  `.visually-hidden` screen-reader tables and spans are `position: absolute`;
-  without a positioned ancestor they resolve against the viewport and their
-  overflow counts toward the page scroll height even though they are clipped.
-  That alone left 71px of phantom scroll.
-- Below 760px the panels stack into one column, which cannot stay readable
-  inside one viewport height. The `.app` there returns to `height: auto` and
-  `overflow: visible` so the page scrolls again instead of clipping the stack.
-
-`frontend/test/map/shellLayout.test.js` asserts the rules that make this hold
-(definite shell height, constrained row, bounded analytics, positioned panels,
-no `calc(100vh - Npx)`) because jsdom has no layout. The pixel proof is
-`e2e/tests/batch2.spec.js` › "map is the largest element at 1280x720 and needs no
-page scroll".
-
-### 6.4.1 List column budget
-
-Five columns did not fit the original 300px list panel, so the budget is now explicit:
-
+### 6.1 List column budget
 | List panel width | Columns rendered | Freshness cell |
-|---|---|---|
-| < 326px | Reference, Status, Updated | not rendered |
-| 326–469px | Reference, Status, Freshness, Updated | compact age (`4m`, `3h`, `2d`, `—`) |
-| ≥ 470px | all five, Carrier included | compact age |
+| --- | --- | --- |
+| `< 316px` | Reference, Status, Updated | omitted |
+| `316–469px` | Reference, Status, Freshness, Updated | compact age (`4m`, `3h`, `2d`, `—`) |
+| `≥ 470px` | Reference, Status, Freshness, Carrier, Updated | compact age |
 
-Measured need: four headers require ~285px of table width and five require ~385px; the panel
-adds ~26px of chrome. That is why the workspace grid now gives the list
-`clamp(300px, 26vw, 360px)` instead of a fixed 300px — at 1600px the panel is 360px and at 1280px it
-is 333px, both of which fit four headers. Below 1100px the list keeps 300px when the detail panel
-moves underneath.
+Reference elides at the tail (keeping distinguishing suffix) with full value in `title` and detail rail.
 
-Reference always gets the largest share (34% narrow, 28% wide) and is elided at the **tail**:
-references share a long prefix, so keeping the tail keeps rows distinguishable. The full value is in
-`title` and in the detail panel. Updated shows a compact stamp (time today, day/month otherwise)
-with the full timestamp in `title`. Freshness uses a compact age token because the full
-"No location reported · Observed 2 h ago" sentence cannot fit any list width; the full sentence is in
-the `title` and the detail panel, so no information is lost.
+### 6.2 Legend column & control-zone budgets
+- Single-column `<details>` legend at a fixed `168px` width, labels capped at 24 characters (`legendLabels()` / `estimatedLabelWidth()` tested in `legendBudget.test.js`).
+- Max-height capped via `--map-control-top`, `--map-control-height`, `--map-control-gap`, and `--map-legend-inset` (mirrored by `LEGEND_CONTROL_ZONE` in `markers.js` and verified in `legendControlZone.test.js` + Playwright) so the legend never covers the `Fit` / `Hubs` controls.
 
-**Recommendation for the Design stream:** record the list column as `clamp(300px, 26vw, 360px)`, not
-a fixed 300px. `DESIGN_SYSTEM.md` §9 still specifies `300px | … | 320px`; a fixed 300px panel can
-carry at most three readable columns.
-
-### 6.5 Hubs are context, not status
-
-Hubs come from `GET /api/v1/hubs`. They render as neutral square outlines — never a status colour
-or glyph — because a hub is geography, not shipment state (`FR-MAP-03`). The layer is toggleable
-from a labelled control (`aria-label="Toggle hubs layer"`, `aria-pressed` reflects visibility) and
-appears in the legend's separate **Context** group alongside the cluster badge, so the three status,
-freshness and mode groups stay unmerged. A hub without a usable coordinate is not plotted.
-
-Hub loading is non-blocking: if the request fails, including a `429`, the map, list and detail keep
-working and the workspace states that hubs are unavailable. Hubs never gate a shipment action.
-
-### 6.6 Organization scope is explicit
-
-The session bar offers an organization switcher only when the user belongs to more than one
-organization (`ADR 0009`). Switching calls
-`POST /api/v1/auth/session/active-organization` with the CSRF header, then clears filters, search,
-selection, map extent and analytics before refetching — nothing from the previous tenant may
-survive a switch. A `403` is a refused switch, not an expired session: the operator stays signed in,
-keeps their current organization and sees the reason. A `429` shows a retry message and changes
-nothing.
-
-### 6.7 Server-derived simulation rights
-
-`allowedModes` on the session payload decides whether simulation is offered at all. When it is
-`["live"]`, the mode filter and the create form omit the simulation option, and a short hint says
-simulation is disabled for this deployment. A payload without `allowedModes` is treated as
-permitting both, so older clients of the API keep working. The client never sends this field.
-
-## 7. Simulation UX
-
-Simulation mode must be visually unmistakable:
-- Persistent mode banner and distinct marker styling.
-- Scenario selector.
-- Start, pause, resume, stop, step and speed controls.
-- Scenario time/playback display.
-- Simulated route and breadcrumb history.
-- Clear scenario/reset action with confirmation.
-- Simulation-only metrics unless the operator explicitly selects a combined view.
-
-## 8. Accessibility and fallback
-
-Maps are difficult for some users and assistive technologies. Provide:
-- A synchronized shipment table/list.
-- Keyboard-accessible search, filters and actions.
-- Textual origin/destination and coordinates where appropriate.
-- Status and exception labels that do not rely on colour alone.
-- Focus management when a marker is selected.
-- Useful fallback when tiles or geocoding fail.
-
-## 9. Mapping provider rules
-
-Start with Leaflet and a replaceable provider adapter. OpenStreetMap data is not the same as permission to use the public OSM tile servers without limits. Review the tile usage policy, attribution requirements, caching rules and production capacity before deployment. Use a suitable hosted tile provider or self-hosted tiles for meaningful production traffic.
-
-Routing, geocoding, traffic and tiles are separate provider capabilities. Do not imply that a map renderer automatically provides all of them.
+### 6.3 Viewport-height shell & responsive collapse
+- `html`, `body`, `#root` are `height: 100%`; `.app` is `height: 100dvh; overflow: hidden` on desktop/tablet so `scrollHeight === innerHeight` (even with the create form open). The list, detail and analytics panels are all `position: relative` (`.list, .detail` at `styles.css:876-878`, `.analytics` at its own rule), so `.visually-hidden` tables never cause phantom page scroll.
+- Below `1024px`, the three columns collapse into `Map / Shipments / Details` tabs so the map retains full width without horizontal overflow. The shell stays `height: 100dvh; overflow: hidden` at every width; the narrow layout (e.g. below `760px`) keeps that viewport-height shell and hides the less critical header meta rather than switching to a scrolling page.

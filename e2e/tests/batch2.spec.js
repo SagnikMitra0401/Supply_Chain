@@ -46,6 +46,11 @@ async function ensureShipmentExists(page) {
   await form.getByRole('button', { name: 'Create shipment' }).click();
 
   await expect(list.getByRole('table')).toBeVisible({ timeout: 20000 });
+  // Wait for the create flow to close before anyone measures the layout: the
+  // expanded form is much taller than the collapsed button.
+  await expect(page.getByRole('button', { name: /New shipment/ })).toBeVisible({
+    timeout: 20000,
+  });
 }
 
 test.describe('design system applied', () => {
@@ -244,6 +249,21 @@ test.describe('layout contracts', () => {
     // All three panels are visible at once.
     await expect(page.getByRole('region', { name: 'Shipments' })).toBeVisible();
     await expect(page.getByRole('complementary', { name: 'Shipment detail' })).toBeVisible();
+
+    // The create flow is the tallest state of the chrome, and the map is where
+    // its two points are picked: opening it must not crush the map to a sliver
+    // or push the page into scrolling.
+    await page.getByRole('button', { name: /New shipment/ }).click();
+    await expect(page.getByRole('region', { name: 'Create shipment' })).toBeVisible();
+
+    const openBox = await map.boundingBox();
+    expect(openBox.height, 'map height while picking points').toBeGreaterThan(200);
+    expect(openBox.y + openBox.height).toBeLessThanOrEqual(viewport.height + 1);
+
+    const openOverflow = await page.evaluate(
+      () => document.documentElement.scrollHeight - window.innerHeight,
+    );
+    expect(openOverflow, 'the page scrolls while the create form is open').toBeLessThanOrEqual(1);
   });
 
   test('no horizontal overflow at 1440x900', async ({ page }) => {

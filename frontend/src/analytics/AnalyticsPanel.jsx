@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ANALYTICS_RANGES,
   barHeight,
@@ -27,7 +27,7 @@ export default function AnalyticsPanel({
   onRangeChange,
   onRefresh,
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [open, setOpen] = useState(false);
   const rows = statusRows(overview);
   const total = overview?.total ?? 0;
   const peak = throughputPeak(throughput);
@@ -35,36 +35,67 @@ export default function AnalyticsPanel({
   const stale = generatedAt ? isStale(generatedAt) : false;
   const empty = !loading && !error && total === 0;
   const hasData = Boolean(overview || throughput);
+  const overviewPipeline = overview?.pipeline ?? 'shipmentCountsByStatus';
+  const throughputPipeline = throughput?.pipeline ?? 'shipmentThroughputByDay';
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const handleKey = (event) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open]);
 
   return (
     <section
       className={stale ? 'analytics analytics--stale' : 'analytics'}
       aria-labelledby="analytics-heading"
     >
-      <header className="analytics__head">
-        <div>
+      <div className="analytics__strip">
+        <div className="analytics__ident">
           <h2 id="analytics-heading" className="analytics__title">
             Analytics
           </h2>
-          <p className="analytics__meta">
-            {days} days · {timeZone} · {modeLabel(mode)}
-            {overview?.window ? ` · ${windowLabel(overview.window, timeZone)}` : ''}
-            {generatedAt ? ` · ${updatedLabel(generatedAt)}` : ''}
-            {stale ? ' · stale' : ''}
-          </p>
+          <span className="analytics__mode">{modeLabel(mode)}</span>
         </div>
 
-        <div className="analytics__controls">
-          <button
-            type="button"
-            className="analytics__collapse"
-            aria-expanded={!collapsed}
-            aria-controls="analytics-body"
-            onClick={() => setCollapsed((previous) => !previous)}
-          >
-            {collapsed ? 'Show charts' : 'Hide charts'}
-          </button>
+        <dl className="analytics__kpis">
+          <div>
+            <dt>Total</dt>
+            <dd>{loading && !hasData ? '—' : total}</dd>
+          </div>
+          <div>
+            <dt>Delivered</dt>
+            <dd>{loading && !hasData ? '—' : statusCount(overview, 'delivered')}</dd>
+          </div>
+          <div>
+            <dt>Delayed</dt>
+            <dd>{loading && !hasData ? '—' : statusCount(overview, 'delayed')}</dd>
+          </div>
+          <div>
+            <dt>Exceptions</dt>
+            <dd>{loading && !hasData ? '—' : statusCount(overview, 'exception')}</dd>
+          </div>
+        </dl>
 
+        <p className="analytics__meta">
+          <span>
+            {days} days · {timeZone}
+            {overview?.window ? ` · ${windowLabel(overview.window, timeZone)}` : ''}
+          </span>
+          <span className="analytics__updated">
+            {generatedAt ? updatedLabel(generatedAt) : 'Not loaded yet'}
+            {stale ? ' · stale' : ''}
+          </span>
+          <span className="analytics__pipelines" title="Aggregation pipelines behind these numbers">
+            {overviewPipeline} · {throughputPipeline}
+          </span>
+        </p>
+
+        <div className="analytics__controls">
           {ANALYTICS_RANGES.map((option) => (
             <button
               key={option.days}
@@ -86,24 +117,34 @@ export default function AnalyticsPanel({
           >
             {refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
+
+          <button
+            type="button"
+            className="analytics__collapse"
+            aria-expanded={open}
+            aria-controls="analytics-body"
+            onClick={() => setOpen((previous) => !previous)}
+          >
+            {open ? 'Hide charts' : 'Show charts'}
+          </button>
         </div>
-      </header>
+      </div>
 
       {error ? (
-        <p className="feedback feedback--error feedback--inline" role="alert">
+        <span className="analytics__flag analytics__flag--error" role="status">
           {error}
           {hasData ? ' Showing last known values.' : ''}
-        </p>
+        </span>
       ) : null}
 
       {stale && hasData ? (
-        <p className="analytics__stale-note">
-          These numbers are from an earlier fetch; the frame is dimmed but the data is unchanged.
-        </p>
+        <span className="analytics__flag analytics__flag--stale">
+          Numbers are from an earlier fetch.
+        </span>
       ) : null}
 
-      {collapsed ? null : (
-        <div id="analytics-body" className="analytics__body">
+      {open ? (
+        <div id="analytics-body" className="analytics__body analytics__body--drawer">
           {loading ? (
             <div className="analytics__skeleton" aria-label="Loading charts">
               {SKELETON_HEIGHTS.map((height, index) => (
@@ -118,30 +159,19 @@ export default function AnalyticsPanel({
 
           {!loading && hasData ? (
             <>
-              <dl className="analytics__kpis">
-                <div>
-                  <dt>Total</dt>
-                  <dd>{total}</dd>
-                </div>
-                <div>
-                  <dt>Delivered</dt>
-                  <dd>{statusCount(overview, 'delivered')}</dd>
-                </div>
-                <div>
-                  <dt>Delayed</dt>
-                  <dd>{statusCount(overview, 'delayed')}</dd>
-                </div>
-                <div>
-                  <dt>Exceptions</dt>
-                  <dd>{statusCount(overview, 'exception')}</dd>
-                </div>
-              </dl>
+              <div className="analytics__drawer-head">
+                <p className="analytics__drawer-title">Operational insight</p>
+                <p className="analytics__drawer-meta">
+                  {modeLabel(mode)} data · {days}-day window · {timeZone}
+                  {stale ? ' · stale' : ''}
+                </p>
+              </div>
 
               <div className="analytics__charts">
                 <figure className="analytics__chart">
                   <figcaption className="analytics__caption">
-                    Status distribution
-                    <span className="analytics__pipeline">{overview?.pipeline}</span>
+                    <span>Where are shipments sitting?</span>
+                    <span className="analytics__pipeline">{overviewPipeline}</span>
                   </figcaption>
 
                   {rows.length === 0 ? (
@@ -187,8 +217,8 @@ export default function AnalyticsPanel({
 
                 <figure className="analytics__chart">
                   <figcaption className="analytics__caption">
-                    Shipments created per day
-                    <span className="analytics__pipeline">{throughput?.pipeline}</span>
+                    <span>How much work entered the network?</span>
+                    <span className="analytics__pipeline">{throughputPipeline}</span>
                   </figcaption>
 
                   {total === 0 ? (
@@ -217,6 +247,23 @@ export default function AnalyticsPanel({
                             )} · peak ${peak} per day`
                           : 'No days in range'}
                       </p>
+                      <table className="visually-hidden">
+                        <caption>Shipments created per day</caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Day</th>
+                            <th scope="col">Shipments</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(throughput?.days ?? []).map((day) => (
+                            <tr key={day.date}>
+                              <td>{dayLabel(day.date)}</td>
+                              <td>{day.count}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </>
                   )}
                 </figure>
@@ -231,7 +278,7 @@ export default function AnalyticsPanel({
             </>
           ) : null}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -3,6 +3,7 @@ import {
   freshnessLabel,
   freshnessState,
   locationTypeLabel,
+  locationTypeShort,
   modeLabel,
   statusGlyph,
   statusMeta,
@@ -11,28 +12,57 @@ import { ariaSortFor } from './sort.js';
 import { formatFreshnessCompact, formatUpdatedCompact, formatUpdatedFull } from './listFormat.js';
 
 // Column plan. Reference is deliberately the widest: it is the value an
-// operator scans by. Widths are per state and sum to 100% (MAP_UX.md §6.4.1).
-// Columns are rendered, not CSS-hidden: `display:none` on a cell shifts the
-// column -> <col> mapping and silently collapsed the last column during
-// verification, so the rendered columns and <col>s must always match.
-//
-// Five headers cannot fit the original 300px panel, so the workspace grid gives
-// the list more room at large viewports and the column set follows the panel.
+// operator scans by. Widths are per state and always sum to 100%
+// (MAP_UX.md §6.4.1). Columns are rendered, not CSS-hidden: `display:none` on a
+// cell shifts the column -> <col> mapping, so the rendered columns and <col>s
+// must always match.
 const COLUMNS = [
-  { key: 'reference', label: 'Reference', narrow: '34%', medium: '30%', wide: '28%' },
-  { key: 'status', label: 'Status', sortable: true, narrow: '26%', medium: '22%', wide: '18%' },
-  { key: 'freshness', label: 'Freshness', medium: '26%', wide: '22%', minPanel: 326 },
-  { key: 'carrier', label: 'Carrier', wide: '13%', minPanel: 470 },
-  { key: 'updated', label: 'Updated', sortable: true, narrow: '40%', medium: '22%', wide: '19%' },
+  {
+    key: 'reference',
+    label: 'Reference',
+    narrow: '34%',
+    medium: '30%',
+    wide: '27%',
+  },
+  {
+    key: 'status',
+    label: 'Status',
+    sortable: true,
+    narrow: '26%',
+    medium: '22%',
+    wide: '19%',
+  },
+  {
+    key: 'freshness',
+    label: 'Freshness',
+    medium: '26%',
+    wide: '20%',
+    minPanel: 316,
+  },
+  {
+    key: 'carrier',
+    label: 'Carrier',
+    wide: '16%',
+    minPanel: 470,
+  },
+  {
+    key: 'updated',
+    label: 'Updated',
+    sortable: true,
+    narrow: '40%',
+    medium: '22%',
+    wide: '18%',
+  },
 ];
 
-// Breakpoints are panel widths, measured, not guesses: the table needs ~285px
-// for four headers and ~385px for five, and the panel adds ~26px of chrome.
-const MEDIUM_AT = 326;
+// Breakpoints are measured panel widths, not guesses: four headers need ~300px
+// of content and five need ~430px. The panel adds ~26px of chrome.
+const MEDIUM_AT = 316;
 const WIDE_AT = 470;
 
 // The list panel is a grid column, not the viewport, so a ResizeObserver on the
-// panel decides which columns fit. Without one (jsdom) the full set renders.
+// panel decides which columns fit. Measuring on mount as well keeps the plan
+// correct when callbacks are not delivered (background tab, jsdom fallback).
 function useListWidth(ref) {
   const [width, setWidth] = useState(null);
 
@@ -40,17 +70,37 @@ function useListWidth(ref) {
     const node = ref.current;
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
 
-    const observer = new ResizeObserver(() => {
-      // clientWidth includes the panel's padding, which is the "panel width"
-      // the breakpoints and MAP_UX §6.4.1 refer to.
-      setWidth(node.clientWidth);
-    });
-    observer.observe(node);
+    const measure = () => setWidth(node.clientWidth);
+    measure();
 
-    return () => observer.disconnect();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    window.addEventListener('resize', measure);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [ref]);
 
   return width;
+}
+
+function placeLabel(place) {
+  if (!place) return 'Not set';
+  if (place.label) return place.label;
+
+  const point = place.point;
+  if (Array.isArray(point) && point.length === 2) {
+    return `${point[1].toFixed(2)}, ${point[0].toFixed(2)}`;
+  }
+  return 'Not set';
+}
+
+function carrierLabel(shipment, carriers) {
+  if (!shipment.carrierId) return null;
+  const carrier = carriers.find((entry) => entry.id === shipment.carrierId);
+  return carrier ? carrier.name : 'Carrier unavailable';
 }
 
 export default function ShipmentList({
@@ -60,12 +110,14 @@ export default function ShipmentList({
   emptyNote = null,
   sort = { column: 'updated', direction: 'desc' },
   onSort = () => {},
+  carriers = [],
 }) {
   const listRef = useRef(null);
   const listWidth = useListWidth(listRef);
   const columns = COLUMNS.filter(
     (column) => listWidth === null || listWidth >= (column.minPanel ?? 0),
   );
+  const hasFreshness = columns.some((column) => column.key === 'freshness');
   const hasCarrier = columns.some((column) => column.key === 'carrier');
 
   const widthFor = (column) => {
@@ -76,15 +128,17 @@ export default function ShipmentList({
 
   return (
     <section className="list" aria-labelledby="shipments-heading" ref={listRef}>
-      <h2 id="shipments-heading" className="list__heading">
-        Shipments <span className="list__count">{shipments.length}</span>
-      </h2>
+      <header className="list__head">
+        <h2 id="shipments-heading" className="list__heading">
+          Shipments <span className="list__count">{shipments.length}</span>
+        </h2>
+      </header>
 
       {shipments.length > 0 ? (
         <table className="list__table">
           <caption className="visually-hidden">
-            Matched shipments with reference, status, freshness, carrier and last update. Select a
-            row to open it on the map.
+            Matched shipments with reference, status, freshness, carrier and last update. Status and
+            Updated columns are sortable. Select a row to open it on the map.
           </caption>
           <colgroup>
             {columns.map((column) => (
@@ -105,7 +159,12 @@ export default function ShipmentList({
                   aria-sort={column.sortable ? ariaSortFor(sort, column.key) : undefined}
                 >
                   {column.sortable ? (
-                    <button type="button" className="list__sort" onClick={() => onSort(column.key)}>
+                    <button
+                      type="button"
+                      className="list__sort"
+                      aria-label={`Sort by ${column.label}`}
+                      onClick={() => onSort(column.key)}
+                    >
                       {column.label}
                       <span className="list__sort-glyph" aria-hidden="true" />
                     </button>
@@ -122,12 +181,24 @@ export default function ShipmentList({
               const selected = shipment.id === selectedId;
               const freshness = freshnessState(shipment.currentLocation?.observedAt);
               const updated = formatUpdatedCompact(shipment.updatedAt);
+              const carrier = carrierLabel(shipment, carriers);
+              const route = `${placeLabel(shipment.origin)} → ${placeLabel(shipment.destination)}`;
+              const alert = shipment.status === 'exception';
+
+              const rowClass = [
+                'list__row',
+                selected ? 'list__row--selected' : '',
+                alert ? 'list__row--alert' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
 
               return (
                 <tr
                   key={shipment.id}
-                  className={selected ? 'list__row list__row--selected' : 'list__row'}
+                  className={rowClass}
                   aria-selected={selected}
+                  data-status={shipment.status}
                   onClick={() => onSelect(shipment.id)}
                 >
                   <td className="list__td list__td--reference">
@@ -146,32 +217,47 @@ export default function ShipmentList({
                       />
                       <span className="list__reference-text">{shipment.reference}</span>
                     </button>
+                    <p className="list__route" title={route}>
+                      {route}
+                    </p>
                   </td>
                   <td className="list__td list__td--status">
                     <span className={`chip tone-${meta.tone}`}>{meta.label}</span>
                     {shipment.mode === 'simulation' ? (
-                      <span className="chip chip--simulated">Sim</span>
+                      <span className="chip chip--simulated" title="Simulated shipment">
+                        Sim
+                      </span>
                     ) : null}
                   </td>
-                  <td className="list__td list__td--freshness">
-                    <span
-                      className={`list__freshness list__freshness--${freshness}`}
-                      title={`${locationTypeLabel(shipment.currentLocation?.type)} · ${freshnessLabel(
-                        shipment.currentLocation?.observedAt,
-                      )}`}
-                    >
-                      <span className="visually-hidden">{modeLabel(shipment.mode)}. </span>
-                      {/* The full "No location reported · Observed 2 h ago" sentence
-                          cannot fit a list column at any width we ship, so the row
-                          carries a compact age token. The full sentence is in the
-                          title and in the detail panel (MAP_UX §6.4.1). */}
-                      {formatFreshnessCompact(shipment.currentLocation?.observedAt)}
-                    </span>
-                  </td>
+                  {hasFreshness ? (
+                    <td className="list__td list__td--freshness">
+                      <span
+                        className={`list__freshness list__freshness--${freshness}`}
+                        title={`${locationTypeLabel(shipment.currentLocation?.type)} · ${freshnessLabel(
+                          shipment.currentLocation?.observedAt,
+                        )}`}
+                      >
+                        <span className="visually-hidden">
+                          {modeLabel(shipment.mode)}.{' '}
+                          {locationTypeLabel(shipment.currentLocation?.type)}.{' '}
+                        </span>
+                        <span className="list__loc">
+                          {locationTypeShort(shipment.currentLocation?.type)}
+                        </span>
+                        {freshness === 'unknown' ? null : (
+                          <span className="list__age">
+                            {formatFreshnessCompact(shipment.currentLocation?.observedAt)}
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                  ) : null}
                   {hasCarrier ? (
                     <td className="list__td list__td--carrier">
-                      <span className="list__carrier">
-                        {shipment.carrierId ? 'Carrier assigned' : 'Not assigned'}
+                      <span
+                        className={carrier ? 'list__carrier' : 'list__carrier list__carrier--none'}
+                      >
+                        {carrier ?? 'Unassigned'}
                       </span>
                     </td>
                   ) : null}
@@ -187,7 +273,12 @@ export default function ShipmentList({
         </table>
       ) : null}
 
-      {shipments.length === 0 && emptyNote ? <p className="list__empty">{emptyNote}</p> : null}
+      {shipments.length === 0 && emptyNote ? (
+        <div className="list__empty">
+          <p className="list__empty-title">No shipments to show</p>
+          <p>{emptyNote}</p>
+        </div>
+      ) : null}
     </section>
   );
 }

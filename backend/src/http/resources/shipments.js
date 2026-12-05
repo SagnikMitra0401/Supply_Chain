@@ -29,6 +29,14 @@ export function toShipmentResource(shipment) {
         }
       : null,
     allowedNextStatuses: allowedNextStatuses(shipment.status),
+    // Route geometry is optional; the map draws it only when it is a real
+    // LineString. A null value must stay null rather than be replaced by a
+    // straight origin-destination line the carrier never planned.
+    plannedRoute:
+      shipment.plannedRoute?.type === 'LineString' &&
+      Array.isArray(shipment.plannedRoute.coordinates)
+        ? { type: 'LineString', coordinates: shipment.plannedRoute.coordinates }
+        : null,
     expectedDeliveryAt: isoOrNull(shipment.expectedDeliveryAt),
     deliveredAt: isoOrNull(shipment.deliveredAt),
     createdAt: isoOrNull(shipment.createdAt),

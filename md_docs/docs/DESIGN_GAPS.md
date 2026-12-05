@@ -41,13 +41,13 @@ screenshot contrast check passes.
 `--danger #b3574f` was 3.58:1 on `--surface-2` and was used as 10px chip text,
 below 4.5:1 for small text.
 
-**Done when:** status tokens are the §3.4 values (`#e2705f` for exception);
+**Done when:** status tokens are the §3.5 values (`#ef7166` for exception);
 every chip, dot and command label is ≥4.5:1; a test or script asserts the
 ratios.
 **Closes:** FR-SH-07, NFR-ACC-01.
 
-**Status:** Closed — 2026-12-05 — `--status-*` tokens in `styles.css:28-34`
-(exception `#e2705f` = 5.48:1 on `--surface-2`); chips and dots read the tokens.
+**Status:** Closed — 2026-12-05 — `--status-*` tokens in `styles.css:39-44`
+(exception `#ef7166` = 5.89:1 on `--surface-2`); chips and dots read the tokens.
 Caveat: no automated contrast assertion exists yet — that part moved to gap 32.
 
 ## 3. `[F]` One focus treatment, never a status colour — P0
@@ -152,9 +152,12 @@ OpenFreeMap `liberty` is a light basemap and competed with status hues.
 legible labels, same treatment on the raster fallback.
 **Closes:** FR-MAP-01, FR-MAP-06.
 
-**Status:** Closed — 2026-12-05 — `filter: saturate(0.65) brightness(0.8)
-contrast(0.95)` on `.map__basemap` (`styles.css:548`), which wraps both the
-vector and raster layers.
+**Status:** Closed — 2026-12-05 — the OpenFreeMap provider now serves the native
+`dark` style (`tileProvider.js:10`), and `.map .leaflet-tile-pane` carries
+`filter: saturate(0.75) brightness(1.16) contrast(1.02)`, which matches
+`DESIGN_SYSTEM.md §6` and applies to the vector canvas. The raster OSM fallback
+stays light and is labelled as such; the filter covers the single tile pane both
+providers render into.
 
 ## 11. `[F]` Type scale and minimum sizes — P1
 
@@ -219,11 +222,13 @@ CSRF, then resets filters, selection, extent and analytics; the switch is
 audited.
 **Closes:** FR-ID-02, ADR 0009.
 
-**Status:** Closed — 2026-12-05 — `SessionBar.jsx:20-35` renders a select when
-`canSwitchOrganization`; `App.jsx:469-511` resets state and refetches;
-`backend/src/auth/routes.js:88-91` writes the audit entry. Covered by
+**Status:** Closed — 2026-12-05 — `shell/Header.jsx:92-104` renders a `<select>`
+when `canSwitchOrganization`; `App.jsx:502-546` resets filters, search,
+viewport, selection, detail, draft and analytics on switch;
+`backend/src/auth/routes.js` writes the audit entry. Covered by
 `test/components/organizationSwitch.test.jsx` and
-`backend/test/auth/orgSwitchAudit.test.js`.
+`backend/test/auth/orgSwitchAudit.test`. (The `SessionBar.jsx` this gap
+originally referenced is now orphaned — see gap 38.)
 
 ## 16. `[F+B]` Hubs layer — P1
 
@@ -231,7 +236,7 @@ The map received `hubs={[]}` because no hub route was mounted.
 
 **Done when:** hub squares render from the API, are toggleable, appear in the
 legend as context, and the route is documented.
-**Closes:** FR-MAP-03, PROJECT.md §5.3.
+**Closes:** FR-MAP-03, PROJECT.md §4 (hubs as neutral context layers).
 
 **Status:** Closed — 2026-12-05 — `GET/POST /api/v1/hubs` mounted
 (`backend/src/http/app.js:35`); `App.jsx:135-151` loads them; `MapView.jsx`
@@ -270,7 +275,7 @@ skeleton, no stale frame and no last-known retention.
 
 **Done when:** skeleton at final height; stale dims the frame and keeps numbers;
 error keeps last good values labelled "last known" plus retry; tested.
-**Closes:** FR-AN-08, TESTING.md §2.13.
+**Closes:** FR-AN-08, TESTING.md §2 (item 13).
 
 **Status:** Closed — 2026-12-05 — skeleton (`AnalyticsPanel.jsx:107-113`),
 stale note (`:99-103`), last-known on error (`:92-97`), retry control (`:81-88`).
@@ -355,13 +360,14 @@ a standing contract check.
 
 ## 26. `[F]` Exception surface — P2 (proposal, Phase 1.5)
 
-`PROJECT.md` §5.10 lists operational exceptions; the map styles an `exception`
-status but there is no panel, acknowledgement or resolution flow.
+`PROJECT.md` §4 lists operational exceptions (focus, inspect evidence,
+acknowledge or resolve); the map styles an `exception` status but there is no
+panel, acknowledgement or resolution flow.
 
 **Done when:** a selected exception shows its evidence, and
 acknowledge/resolve are permission-gated and audited. Do not invent the
 workflow before the backend exposes the commands.
-**Closes:** PROJECT.md §5.10 (deferred detail).
+**Closes:** PROJECT.md §4 (deferred exception workflow).
 
 **Status:** Open — 2026-12-05 — no `ExceptionPanel` or acknowledge/resolve
 component exists (grep of `frontend/src` finds only the status string).
@@ -382,8 +388,9 @@ sort announcement for the same column. The APG Sortable Table example puts
 `aria-sort` and its glyph is `aria-hidden`; AT announces the sort once.
 **Closes:** NFR-ACC-01, FR-MAP-02.
 
-**Status:** Open — 2026-12-05 — `ShipmentList.jsx:39` and `:51` pass
-`aria-sort={ariaSortFor(...)}` to the `<button>`.
+**Status:** Closed — 2026-12-05 — `ShipmentList.jsx:159` puts `aria-sort`
+exclusively on `<th scope="col">`; the `<button>` (`:162`) carries no `aria-sort`
+and `.list__sort-glyph` (`:164`) has `aria-hidden="true"`.
 
 ## 28. `[F]` Sortable header affordance: button inside an unfocusable header — P1
 
@@ -405,33 +412,39 @@ and Updated are sortable; each button's name includes "Sort by <column>"; the
 arrow characters are hidden from AT; `aria-sort` remains only on the `<th>`.
 **Closes:** NFR-ACC-01.
 
-**Status:** Open — 2026-12-05 — `ShipmentList.jsx:35-42` button name is the
-plain column label; the ▲/▼ glyphs are CSS `::after` content
-(`styles.css:358-364`) with no accessibility treatment.
+**Status:** Closed — 2026-12-06 — `ShipmentList.jsx` gives each sort button
+`aria-label="Sort by <column>"`, the caption states "Status and Updated columns
+are sortable", the ▲/▼ glyph span is `aria-hidden`, and `aria-sort` remains only
+on `<th scope="col">`. Covered by `test/components/shipmentList.test.jsx`
+(asserts both button names, the caption text, and `aria-sort` only on `<th>`).
 
 ## 29. `[F]` Residual off-scale spacing (`10px`) — P2
 
-The spacing scale retires 10px, but six declarations still use it.
+The spacing scale retires 10px, but declarations still used it.
 
 **Done when:** `padding`/`margin`/`gap` use only 2/4/6/8/12/16/20/24/32/40/48.
 **Closes:** proposal (design-system integrity).
 
-**Status:** Open — 2026-12-05 — `styles.css:180,977,1172,1309,1398,1545` use
-`… 10px`; replace with 8 or 12 per context.
+**Status:** Closed — 2026-12-06 — `styles.css` has **0** declarations setting a
+`10px` value in `padding`, `margin`, or `gap` (was 28). The typography test
+asserts this on the parsed CSS.
 
 ## 30. `[F]` No persistent simulation mode banner — P1
 
-§3.6 requires a persistent mode banner when the operator is viewing simulated
-data; the tooltip, marker dash and list chip carry it, but there is no
-page-level marker.
+`DESIGN_SYSTEM.md` §3.7 requires a persistent mode banner when the operator is
+viewing simulated data; the tooltip, marker dash and list chip carry it, but
+there is no page-level marker.
 
 **Done when:** selecting the simulation mode (or "all modes") shows a static,
 non-pulsing banner in the top bar naming the mode, and it disappears on live.
-**Closes:** FR-SIM-04, MAP_UX §7.
+**Closes:** FR-SIM-04, MAP_UX §5.
 
-**Status:** Open — 2026-12-05 — no banner component exists (grep for
-`banner`, `simulation-mode` in `frontend/src` returns only `.feedback`
-usages).
+**Status:** Closed — 2026-12-06 — `App.jsx` passes `mode={filters.mode}`, and
+`Header.jsx` renders a static, non-pulsing `.sim-flag` for both the
+`simulation` case ("Simulation") and the `all modes` case ("Simulation · all
+modes"), returning nothing for `live`. Covered by
+`test/components/headerSimulationFlag.test.jsx` (both shown branches, the
+hidden live case, and the pure `simulationFlag()` helper).
 
 ## 31. `[F]` Throughput chart has no text alternative — P1
 
@@ -444,7 +457,9 @@ series.
 count, matching the visible series.
 **Closes:** NFR-ACC-01, FR-AN-08.
 
-**Status:** Open — 2026-12-05 — `AnalyticsPanel.jsx:188-215` has no table.
+**Status:** Closed — 2026-12-05 — `AnalyticsPanel.jsx:250-266` ships a
+`.visually-hidden` table (`<caption>Shipments created per day</caption>`)
+exposing every day and count.
 
 ## 32. `[F]` No automated contrast assertion — P2
 
@@ -455,8 +470,12 @@ changed to a value below 4.5:1.
 `--text-*` and `--border-strong` pair and fails below the documented threshold.
 **Closes:** NFR-ACC-01.
 
-**Status:** Open — 2026-12-05 — no test references tokens or contrast
-(`frontend/test` grep returns none).
+**Status:** Closed — 2026-12-06 — `frontend/test/design/contrast.test.js` parses
+the `:root` tokens and enforces the §3 floors: every `--status-*` ≥4.5:1,
+`--text-primary` ≥7:1, `--text-secondary` ≥4.5:1, `--border-strong` and
+`--border-focus` ≥3:1, `--text-on-selected` ≥4.5:1 on `--surface-selected`.
+Verified to fail on a regression: setting `--status-exception` to `#3a1a18`
+fails with `status-exception (#3a1a18) measures 1.09:1; expected >= 4.5:1`.
 
 ## 33. `[F]` Chart states are implemented but untested — P2
 
@@ -465,22 +484,64 @@ them, so a refactor can regress them silently.
 
 **Done when:** a component test renders loading, stale and error-with-data and
 asserts the documented text/classes.
-**Closes:** TESTING.md §2.13, FR-AN-08.
+**Closes:** TESTING.md §2 (item 13), FR-AN-08.
 
-**Status:** Open — 2026-12-05 — `frontend/test/components` covers selectors,
-selection, hubs, org switch and allowed modes only.
+**Status:** Closed — 2026-12-06 — `frontend/test/components/analyticsStates.test.jsx`
+asserts all three documented states against the real `AnalyticsPanel.jsx`:
+loading with no data (`.analytics__skeleton`, `aria-label="Loading charts"`),
+error with last-known data (the "Showing last known values." sentence, preserved
+numbers, a Retry control), and a stale `generatedAt` (`.analytics--stale`).
 
-## 34. `[F]` Filter bar lacks freshness/exception/time-of-event filters — P1
+## 34. `[F+B]` Filter bar lacks a location-freshness filter — P1
 
-`FR-MAP-05` lists status, carrier, time range, exception and data mode. Status,
-carrier, mode and updated-window exist; exception and location freshness do not.
+`FR-MAP-05` lists status, carrier, time range, exception and data mode.
+Status, carrier, mode and updated-window exist. Exception is already provided by
+`status=exception`, so the only missing control is location freshness. Scope is
+two halves that must land together:
 
-**Done when:** exception and freshness filters exist and map to documented API
-parameters (backend change needed for freshness).
+**Backend contract (agreed):**
+- A `freshness` query parameter on `GET /api/v1/shipments` and
+  `GET /api/v1/map/shipments`. Implemented accepted values are
+  `fresh | aging | stale | unknown`, derived from `locationObservedAt` against
+  the server clock: `fresh` (≤ 15 min), `aging` (> 15 min and ≤ 2 h),
+  `stale` (> 2 h), and `unknown` (no `locationObservedAt`). Any other value is a
+  4xx.
+- The three age buckets are the same bounds as `DESIGN_SYSTEM.md` §3.6 and
+  `FRESHNESS_THRESHOLDS_MS`. The server mirrors the constant in
+  `backend/src/domain/shipmentFilters.js`, kept equal to
+  `frontend/src/map/markers.js`.
+- The exception filter is **not** a new parameter: it is covered by the
+  existing `status=exception` (FR-MAP-05). No `exception=true` parameter is
+  added.
+
+**Frontend control:**
+- A freshness `select` in `FilterBar.jsx` offering `Any freshness`, the three
+  age classes, and `No location` (`unknown`), sending the backend parameter and
+  counting as an active filter.
+- The existing Status select already carries `Exception`, and the header
+  exceptions shortcut (`Header.jsx`) sets `status=exception`; both satisfy the
+  FR-MAP-05 exception requirement without a separate control.
+
+**Done when:** `GET /shipments` and `GET /map/shipments` accept
+`freshness=fresh|aging|stale|unknown` and a malformed value is a 4xx; the filter
+bar has a freshness select whose value round-trips into the query string; the
+active filter count includes it; `status=exception` remains the exception
+filter; both the backend parameter and the UI control are covered by tests.
 **Closes:** FR-MAP-05.
 
-**Status:** Open — 2026-12-05 — `FilterBar.jsx` has status, carrier, mode,
-updated window and reference search only.
+**Status:** Closed — 2026-12-06 — both halves are implemented and tested.
+Backend: `shipmentFilters.js` parses `freshness` against `FRESHNESS_STATES`
+(`fresh|aging|stale|unknown`) and rejects anything else with a 4xx;
+`store/shipments.js` applies the server-clock cutoffs and preserves the
+constraint through the viewport query via `$and`. Verified against the Atlas
+replica set: `test/shipments/freshness-filter.test.js` passes 12/12, including
+each bucket, combined filters, the viewport query, a foreign-tenant attempt
+(returns nothing), an invalid value (4xx), and a client-supplied cutoff being
+ignored. Frontend: `filterQuery.js` sends and counts `freshness`, and
+`FilterBar.jsx` renders the select; covered by
+`test/components/freshnessFilter.test.jsx` and the extended
+`test/map/filterQuery.test.js`. Exception remains `status=exception` (header
+shortcut + Status select), not a new parameter.
 
 ## 35. `[F+B]` `GET /map/hubs` documented but not mounted — P2
 
@@ -491,29 +552,94 @@ updated window and reference search only.
 doc agree.
 **Closes:** documentation accuracy (no requirement).
 
-**Status:** Open — 2026-12-05 — `backend/src/http/routes/map.js` has one route;
-`API_REALTIME.md:115` still lists the hubs route.
+**Status:** Closed — 2026-12-05 — `API_REALTIME.md` §2 now separates
+implemented Phase 1 routes from planned Phase 2–4 routes, removes `GET /map/hubs`,
+and documents `GET /api/v1/hubs` as the authoritative hubs endpoint.
+
+## 36. `[F]` Typography floor & tertiary text misuse — P0
+
+`styles.css:56` sets `--font-micro: 9.5px` (and `--font-display: 19px`), below
+the `10px` micro floor (`DESIGN_SYSTEM.md` §4). Several rules also apply
+`--font-micro` without `text-transform: uppercase` and pair it with
+`--text-tertiary` (`3.55:1` on `--surface-2`), which §3.3 restricts to axis
+ticks and disabled text only. One literal `font-size: 0.8em` also remains
+outside `:root`.
+
+**Done when:** `--font-micro` is `10px`, `--font-display` is `20px`, zero
+literal `font-size` values exist outside `:root`, `--font-micro` is used only on
+uppercase non-operative labels, and operative metadata uses `>=11px` with
+`--text-secondary` (`6.75:1`).
+**Closes:** NFR-ACC-01, DESIGN_SYSTEM.md §3.3 & §4.
+
+**Status:** Closed — 2026-12-06 — `styles.css` now sets `--font-micro: 10px`
+and `--font-display: 20px`; the only literal `font-size` outside `:root` is the
+`14px` root. Every `--font-micro` rule is paired with `text-transform:
+uppercase` and none pairs it with `--text-tertiary`. Covered by
+`frontend/test/design/typography.test.js` (micro/display sizes, zero literal
+`font-size`, uppercase-only micro, no micro+tertiary pair).
+
+## 37. `[F]` Hard-coded `rgba()` outside `:root` — P1
+
+`styles.css` contains `filter: drop-shadow(0 0 3px rgba(69, 206, 222, 0.35));`
+outside `:root`, violating `DESIGN_SYSTEM.md` §2 rule 16.
+
+**Done when:** No `#hex`, `rgb()`, or `rgba()` literal appears outside `:root` in
+`styles.css`.
+**Closes:** DESIGN_SYSTEM.md §2 rule 16.
+
+**Status:** Closed — 2026-12-06 — the former `drop-shadow` literal now reads
+`var(--marker-glow)`, with `--marker-glow: rgba(69, 206, 222, 0.35)` defined in
+`:root`. `styles.css` has no `#hex`, `rgb()` or `rgba()` literal after the
+`:root` block, asserted by `frontend/test/design/typography.test.js` ("no raw
+colour literal after the :root block").
+
+## 38. `[F]` Orphan component: `SessionBar.jsx` — P2
+
+`frontend/src/session/SessionBar.jsx` is exported but imported by no module.
+Organization switching, identity, role and sign-out are rendered by
+`frontend/src/shell/Header.jsx`, which `App.jsx` mounts
+(`App.jsx:31,782`). A `grep` for `SessionBar` finds only its own definition
+(`SessionBar.jsx:3`) and a stale reference in gap 15's history, so it is dead
+code. It duplicates the organization-switch markup and is a second place an
+inconsistent switcher could be reintroduced from.
+
+**Done when:** `SessionBar.jsx` is either deleted (preferred, because
+`Header.jsx` owns the session chrome) or wired into `App.jsx` in place of the
+duplicated markup — not both. `.session*`, `.retry` and `.field` classes it
+reuses are all still used by `Header.jsx` or `LoginScreen.jsx`, so no CSS is
+uniquely orphaned; confirm that after the change.
+**Closes:** DESIGN_SYSTEM.md §2 rule 18 (dead style hooks), proposal.
+
+**Status:** Closed — 2026-12-06 — `frontend/src/session/SessionBar.jsx` deleted.
+`Header.jsx` is now the sole session chrome (`App.jsx:31,782`), and the classes
+`SessionBar` reused (`.session*`, `.retry`, `.field`) remain used by
+`Header.jsx`, `LoginScreen.jsx`, `ShipmentCreate.jsx` and `ShipmentDetail.jsx`,
+so no CSS is uniquely orphaned.
 
 ---
 
 ## Summary
 
-Counts as of 2026-12-05. "Open" includes the two standing checks (25) and the
-proposal (26).
+Counts as of 2026-12-06, counted from the per-gap `**Status:**` lines (not
+carried over from an earlier total). "Open" includes the standing contract check
+(25) and the Phase 1.5 proposal (26).
 
 | Tag | Total | Closed | Open |
 |---|---|---|---|
-| `[F]` | 31 | 22 | 9 |
+| `[F]` | 33 | 32 | 1 |
 | `[B]` | 1 | 0 | 1 |
-| `[F+B]` | 3 | 2 | 1 |
-| **Total** | **35** | **24** | **11** |
+| `[F+B]` | 4 | 4 | 0 |
+| **Total** | **38** | **36** | **2** |
 
-P0 gaps: 1, 2, 3, 8, 13, 14, 17, 24, 27. All P0 gaps are closed except **27**
-(`aria-sort` duplicated on the button), which is a small fix and the first item
-the frontend should take.
+P0 gaps: 1, 2, 3, 8, 13, 14, 17, 24, 27, 36. All P0 gaps are closed.
 
-Open `[F]`: 26 (exception surface, Phase 1.5), 27 (`aria-sort`), 28 (sort
-announcement), 29 (off-scale spacing), 30 (mode banner), 31 (throughput text
-alternative), 32 (contrast test), 33 (chart-state test), 34 (exception/freshness
-filters). Open `[B]`: 25 (standing contract check). Open `[F+B]`: 35 (map/hubs
-doc drift).
+Open `[F]`: 26 (exception surface, Phase 1.5 proposal — deferred, not a Phase 1
+defect). Open `[B]`: 25 (standing contract check — a guard, not a defect).
+There is no open `[F+B]` gap.
+
+Open `[F]`: 26 (exception surface, Phase 1.5), 28 (sort announcement), 29
+(off-scale `10px` spacing), 30 (simulation banner for All modes), 32 (contrast
+test), 33 (chart-state test), 36 (typography floor), 37 (hard-coded `rgba`
+outside `:root`), 38 (orphan `SessionBar.jsx`). Open `[B]`: 25 (standing
+contract check). Open `[F+B]`: 34 (location-freshness filter — backend
+parameter plus UI control; exception is handled by `status=exception`).

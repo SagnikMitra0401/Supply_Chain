@@ -90,27 +90,34 @@ payload:
 disables simulation. The client reads it to hide simulation controls and never sends it.
 
 
-## 2. Suggested endpoint groups
+## 2. Authoritative routes
 
-Identity:
-- `POST /auth/login`
-- `POST /auth/logout`
-- `POST /auth/refresh` (if refresh-token flow is used)
-- `GET /auth/session`
+### Implemented in Phase 1 (current)
 
-Shipments:
-- `GET /shipments`
-- `POST /shipments`
-- `GET /shipments/:shipmentId`
-- `PATCH /shipments/:shipmentId` (only explicitly allowed fields)
-- `POST /shipments/:shipmentId/assign-carrier`
-- `POST /shipments/:shipmentId/reroute`
-- `GET /shipments/:shipmentId/events`
+Health (root, unversioned):
+- `GET /health` — API liveness (`200`)
+- `GET /ready` — MongoDB readiness (`200` ok with latency, `503` degraded)
 
-Carriers and hubs:
+Identity (`/api/v1/auth`):
+- `POST /auth/login` — email/password sign-in, sets `HttpOnly` session cookie + CSRF token
+- `GET /auth/session` — returns active session payload (`user`, `activeOrganizationId`, `organizations`, `allowedModes`, `csrfToken`)
+- `POST /auth/session/active-organization` — switches active organization (membership-checked + audit logged)
+- `POST /auth/logout` — revokes session (`requireAuth` + CSRF)
+
+Shipments (`/api/v1/shipments`):
+- `GET /shipments` — bounded list (max 50), supports `status`, `carrierId`, `mode`, `updatedAfter`, `updatedBefore`, `freshness`, `search`
+- `POST /shipments` — creates shipment (`shipment.create` + CSRF + server-derived mode policy)
+- `GET /shipments/:shipmentId` — single shipment resource (includes optional `plannedRoute` `LineString` or `null`)
+- `POST /shipments/:shipmentId/status` — guarded lifecycle transition (`shipment.update` + CSRF; `409` on invalid/stale transition)
+- `POST /shipments/:shipmentId/notes` — appends operational note (`shipment.update` + CSRF; records `shipment.note_added` event and audit log)
+- `POST /shipments/:shipmentId/assign-carrier` — assigns/changes organization carrier (`shipment.assignCarrier` + CSRF)
+- `GET /shipments/:shipmentId/events` — chronological tracking timeline (`shipment.read`)
+- `GET /shipments/:shipmentId/audit` — shipment audit trail (`audit.read`)
+
+Carriers and hubs (`/api/v1`):
 - `GET /carriers` (`shipment.read`)
 - `POST /carriers` (`carrier.write` + CSRF)
-- `GET /hubs` (`shipment.read`) — 200 `{ "hubs": [Hub] }`
+- `GET /hubs` (`shipment.read`) — 200 `{ "hubs": [Hub] }` (used directly by the map hubs layer)
 - `POST /hubs` (`hub.write` + CSRF) — 201 `Hub`, `Location: /api/v1/hubs/{id}`
 
 `Hub` resource shape:
@@ -126,31 +133,51 @@ Carriers and hubs:
 }
 ```
 
-Map:
-- `GET /map/shipments` (bounded viewport/filter query)
-- `GET /map/hubs`
-- `GET /map/exceptions`
+Map (`/api/v1/map`):
+- `GET /map/shipments` — viewport-bounded query (`bbox=west,south,east,north`, max 200 rows, reports `truncated`); accepts the same filters as `GET /shipments`, including `freshness`
 
-Analytics:
-- `GET /analytics/overview`
-- `GET /analytics/throughput`
-- `GET /analytics/carriers`
-- `GET /analytics/exceptions`
+Analytics (`/api/v1/analytics`):
+- `GET /analytics/overview` — `shipmentCountsByStatus` pipeline (`analytics.read`)
+- `GET /analytics/throughput` — `shipmentThroughputByDay` pipeline (`analytics.read`)
 
-Simulation:
-- `POST /simulations`
-- `POST /simulations/:id/start`
-- `POST /simulations/:id/pause`
-- `POST /simulations/:id/resume`
-- `POST /simulations/:id/step`
-- `POST /simulations/:id/stop`
+### Shipment filters
 
-Integrations:
-- Provider-specific webhook endpoints under `/integrations/:provider/webhook`.
-- Authenticate webhook signatures where provider supports them.
-- Never expose integration secrets to frontend.
+`GET /shipments` and `GET /map/shipments` accept the same parameters:
 
-These are proposed route names, not permission to implement all routes at once. Each endpoint needs request/response schemas and authorization tests.
+| Parameter | Values | Meaning |
+|---|---|---|
+| `status` | `created`, `in_transit`, `delayed`, `exception`, `delivered`, `cancelled` | Lifecycle status. `status=exception` is the exception filter (FR-MAP-05); there is no separate `hasException` parameter. |
+| `carrierId` | object id | Active organization's carrier. |
+| `mode` | `live`, `simulation` | Data mode; omitted means both modes. |
+| `updatedAfter`, `updatedBefore` | ISO 8601 | Bounds on `updatedAt`. |
+| `freshness` | `fresh`, `aging`, `stale`, `unknown` | Location freshness, computed **from server time** against `locationObservedAt` (see below). |
+| `search` | ≤64 characters | Case-insensitive reference prefix match. |
+
+`freshness` thresholds match the map legend and marker ring
+(`frontend/src/map/markers.js`):
+
+- `fresh` — `locationObservedAt` within the last **15 minutes** (includes the boundary).
+- `aging` — older than **15 minutes** and at most **2 hours**.
+- `stale` — older than **2 hours**.
+- `unknown` — `currentLocation` is `null`, or it exists without a usable `locationObservedAt`.
+
+The classification is a server-side decision: the client sends only the enum value, never
+a cutoff timestamp. An unrecognised value is rejected with `400 INVALID_INPUT`.
+
+`freshness` applies to both list and map queries with the same meaning. Because
+`GET /map/shipments` also requires the shipment to fall inside the viewport, `freshness=unknown`
+there can only match a shipment that has a location but no usable `locationObservedAt`; a
+shipment with no location at all is only visible via `GET /shipments?freshness=unknown`.
+
+### Planned for Phase 2–4 (not yet mounted)
+
+- `POST /shipments/:shipmentId/reroute` (Phase 3)
+- `GET /map/exceptions` (Phase 1.5 / Phase 3)
+- `GET /analytics/carriers`, `GET /analytics/exceptions` (Phase 3+)
+- `POST /simulations`, `POST /simulations/:id/{start,pause,resume,step,stop}` (Phase 3)
+- `POST /integrations/:provider/webhook` (Phase 4)
+
+These planned routes are not permission to implement all routes at once. Each endpoint requires request/response schemas and authorization tests before mounting.
 
 ### Data mode policy
 

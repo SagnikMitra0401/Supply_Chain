@@ -17,6 +17,8 @@
 |---|---|
 | `PROJECT.md` | Product purpose, users, goals, scope and success definition |
 | `AGENT_RULES.md` | Mandatory instructions for AI coding agents and contributors |
+| `WORKSTREAM.md` | Phase 1 M8 workstream plan and file-ownership rules |
+| `WORKSTREAM_PHASE2.md` | Phase 1 close-out (batch 2) workstream plan |
 | `docs/REQUIREMENTS.md` | Functional requirements and measurable quality requirements |
 | `docs/ARCHITECTURE.md` | System boundaries, components, deployment shape and key flows |
 | `docs/MAP_UX.md` | Map-first interaction model and map behaviour |
@@ -29,7 +31,8 @@
 | `docs/AI_ML_ROADMAP.md` | Future predictive ETA, anomaly detection and AI assistant |
 | `docs/ROADMAP.md` | Delivery phases and definition of done |
 | `docs/DESIGN_SYSTEM.md` | Visual language and interaction consistency |
-| `docs/adr/` | Architecture Decision Records; one file per material decision |
+| `docs/DESIGN_GAPS.md` | Living design gap register with owners, criteria and status |
+| `docs/adr/` | Architecture Decision Records (`0001`–`0010`); one file per material decision |
 | `docs/RESEARCH_REFERENCES.md` | Official documentation and external references checked during planning |
 
 ## Source-of-truth rules
