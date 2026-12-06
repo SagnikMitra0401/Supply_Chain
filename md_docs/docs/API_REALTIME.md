@@ -259,54 +259,132 @@ Command rules:
 `toStatus`, `note` and `actorType` fields. `receivedAt` is never collapsed into `occurredAt`.
 
 
-## 3. WebSocket contract
+## 3. WebSocket contract (Socket.IO)
 
-> **Status: proposal, not a locked decision.** Phase 2 has not chosen a transport yet
-> (Socket.IO vs SSE) — see `ARCHITECTURE.md` §1a and `WORKSTREAM_PHASE2_EVENTS.md` §2. This
-> section describes the Socket.IO option; the chosen transport must satisfy the same
-> authorization, cursor and resync guarantees. Do not implement against this section until the
-> transport ADR is recorded.
+> **Status: accepted** (ADR 0016, 2026-12-06). Socket.IO is the Phase 2 transport.
 
-Use Socket.IO rooms only after server-side authorization. Suggested room namespaces:
-- `org:{organizationId}` for authorized organization-wide operational events.
-- `shipment:{shipmentId}` only after object-level access check.
-- `scenario:{scenarioId}` only for authorized simulation participants.
+One Socket.IO server is attached to the same HTTP server as the REST API, on namespace
+`/events`. It shares the cookie session middleware; there is no second token scheme.
 
-Suggested server-to-client events:
-- `shipment:event`
-- `shipment:snapshot`
-- `shipment:exception`
-- `simulation:state`
-- `connection:resync-required`
+### Handshake and Origin
 
-Suggested client-to-server events:
-- `shipment:subscribe`
-- `shipment:unsubscribe`
-- `events:resume`
+- The handshake reuses the `sc_session` cookie (`ADR 0008`). The gateway loads the session,
+  the user and the active-organization membership exactly as the HTTP middleware does.
+- A handshake with no valid session is accepted at the transport level, sent
+  `error { code: 'AUTH_REQUIRED', message }`, then disconnected.
+- The `Origin` header must equal `CLIENT_ORIGIN` (or be absent, as from a same-origin
+  non-browser client); any other Origin is refused before the connection opens.
 
-Do not let a client join a room by sending an arbitrary room string. Server resolves and authorizes the resource.
+### Client → server
+
+`subscribe { scope: 'organization' | 'shipment', shipmentId? }`
+
+The server derives the room itself; a `room` string sent by the client is ignored
+(`FR-RT-02`).
+
+| Scope | Authorization | Room | Ack `cursor` |
+|---|---|---|---|
+| `organization` | `shipment.read` in the active organization | `org:{organizationId}` | current time in milliseconds |
+| `shipment` | `shipment.read` **and** the shipment belongs to the active organization (object-level `findById`) | `shipment:{shipmentId}` | that shipment's `sequence` |
+
+Ack: `{ ok: true, room, cursor }` on success, or
+`{ ok: false, code: 'PERMISSION_DENIED' | 'INVALID_SCOPE' }`. A shipment that is unknown or
+owned by another organization is `PERMISSION_DENIED`, never a distinct "not found", so the
+socket cannot be used to probe for other tenants' ids.
+
+`resume { cursor }`
+
+Sent **after** the `subscribe` ack (the client subscribes, receives the ack, then resumes).
+The server replays events newer than `cursor` for the rooms this socket already joined:
+
+- `scope: 'shipment'` — `cursor` is the shipment `sequence`; replay uses the store's
+  timeline read and is exact.
+- `scope: 'organization'` — there is no global ordering across shipments. `cursor` is a
+  `receivedAt` millisecond boundary; replay returns events with `receivedAt` greater than it,
+  in `receivedAt` order, best effort.
+
+A cursor older than the **24-hour** retention window, or a gap larger than the **200-event**
+replay bound, produces `resync-required { reason }` instead of a replay. The client must then
+refetch the affected data over REST. A missing `resume` is not an error; it means "no gap to
+close".
+
+### Server → client
+
+- `tracking-event { cursor, event }`
+  - `event` is the tracking-event resource from §2 (`GET /shipments/:id/events`) **plus**
+    `shipmentId` (a string), so an organization-room client can attribute the event to a
+    row without a second request. `shipmentId` is omitted only when the event has none.
+  - `cursor` follows the subscription's cursor meaning: the shipment `sequence` for a
+    shipment room, the event's `receivedAt` milliseconds for the organization room.
+- `resync-required { reason }` — `CURSOR_TOO_OLD`, `REPLAY_LIMIT_EXCEEDED`,
+  `SUBSCRIPTION_REVOKED`, `INVALID_SCOPE` or `INVALID_CURSOR`.
+- `error { code, message }` — `AUTH_REQUIRED`, `SESSION_REVOKED` or `RATE_LIMITED`.
+
+The client deduplicates by `event.id`; the server does not deduplicate delivery
+(at-least-once, ADR 0017).
+
+### Publication
+
+The outbox relay marks a row `published` and calls `realtime.publish(event)` with the
+persisted tracking-event document. The publisher emits only to the authorized rooms for that
+event — `org:{organizationId}` always, and `shipment:{shipmentId}` when the event has one. It
+never broadcasts to all sockets, is a no-op when no socket server is attached, and is
+safe to call with no listeners in either room.
+
+### Limits (`FR-RT-07`)
+
+| Limit | Value |
+|---|---|
+| Rooms per socket | 20 |
+| Client messages per socket | 240 per 60 s |
+| Message size | 16 KiB (`maxHttpBufferSize`) |
+| Replay bound | 200 events per `resume` |
+| Cursor retention | 24 hours |
+
+Exceeding the message budget sends `error { code: 'RATE_LIMITED' }` and disconnects the
+socket. Exceeding the room cap denies the extra subscription.
+
+### Revocation
+
+`gateway.disconnectSession(sessionId)` closes every socket authenticated by that session,
+sending `error { code: 'SESSION_REVOKED' }` first. The integrator must call it wherever a
+session is revoked (logout, role change, administrative revocation) so a revoked token stops
+receiving events immediately. Every `subscribe` and `resume` also re-reads the session, so a
+revoked session cannot resubscribe even if that call is missed.
+
+### Scaling
+
+The Socket.IO **Redis adapter is optional and off by default** (ADR 0016/0018). With no
+`REDIS_URL` the gateway uses the in-memory adapter, which is correct for a single API
+instance only. Multi-instance fan-out is a Phase 7 prerequisite, not a Phase 2 guarantee.
+
 
 ## 4. Reconnect and gap recovery
 
-Client stores last acknowledged event cursor/sequence per relevant scope. On reconnect:
-1. Re-authenticate connection.
-2. Re-authorize subscriptions.
-3. Send last-seen cursor.
-4. Server returns missed events or tells client to fetch a fresh snapshot if cursor is too old.
-5. Client deduplicates by event ID and applies events in domain order.
-6. Client updates its cursor only after successful application.
+The client stores the last acknowledged cursor per subscription scope. On reconnect it:
+1. Re-authenticates the connection (the cookie is presented again).
+2. Re-authorizes the subscription with `subscribe` and reads the new ack `cursor`.
+3. Sends `resume { cursor }` with its last applied cursor.
+4. The server replays missed events, or answers `resync-required` when the cursor is outside
+   the retained window; the client then refetches over REST.
+5. Deduplicates by event id and applies events in domain order.
+6. Updates its cursor only after successful application.
+
+Cursor meaning is scope-dependent: shipment `sequence` for a shipment room,
+`receivedAt` milliseconds for the organization room (see §3).
 
 ## 5. WebSocket security
 
-- Authenticate handshake using a secure session/token strategy.
-- Validate Origin against an allowlist.
-- Enforce object-level authorization for subscriptions.
-- Validate event schemas and message size.
-- Rate-limit connection attempts and messages.
-- Set heartbeat, idle timeout and maximum connection policies.
-- Avoid sensitive data in broadcast payloads.
-- Revoke or disconnect sessions when access is revoked.
-- Use TLS in deployed environments.
+- The handshake reuses the opaque `sc_session` cookie; no token is exposed to JavaScript.
+- `Origin` is checked against `CLIENT_ORIGIN` before the connection opens.
+- Every subscription is authorized server-side: `shipment.read` for the organization, and an
+  object-level organization-scoped lookup for a shipment.
+- Message size, rooms per socket and message rate are bounded (`FR-RT-07`).
+- Broadcast payloads carry only the public tracking-event resource.
+- Revoked sessions are disconnected with `gateway.disconnectSession(sessionId)`, and every
+  `subscribe`/`resume` re-reads the session so a stale socket cannot resubscribe.
+- TLS terminates at the platform in deployed environments.
+
 
 ## 6. Versioning
 
