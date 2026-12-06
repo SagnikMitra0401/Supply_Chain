@@ -115,11 +115,13 @@ fulfillment does not need a schema-version rewrite.
 - Carrier/operator/simulator ingestion adapters.
 - Immutable event collection.
 - Idempotency and ordering rules.
-- Outbox and BullMQ worker.
-- Socket.IO authorization and delivery.
+- Outbox relay on MongoDB with an atomic claim (ADR 0017), not BullMQ.
+- Socket.IO authorization and delivery (ADR 0016).
 - Cursor-based reconnect/resync.
+- Redis optional and off the correctness path (ADR 0018).
 
-Exit: duplicate, late and out-of-order events are handled correctly; worker restart recovery is demonstrated.
+Exit: duplicate, late and out-of-order events are handled correctly; relay restart recovery
+is demonstrated; an authorized client receives an event without polling.
 
 ## Phase 3 — Fulfillment domain (ADRs 0011, 0012, 0014)
 

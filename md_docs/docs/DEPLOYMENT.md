@@ -14,10 +14,9 @@ Never use production customer data in local development unless explicitly approv
 
 Expected processes:
 - React/Vite frontend.
-- Express + Socket.IO API.
-- BullMQ worker.
+- Express + Socket.IO API (also runs the in-process outbox relay).
 - MongoDB (Atlas development cluster or local MongoDB replica set if transaction tests are required).
-- Redis.
+- Redis: **optional** and not required for Phase 2 (ADR 0018).
 
 Use Docker Compose for local MongoDB/Redis if the owner is comfortable with Docker. Keep local startup documented and simple. Do not require Docker if an equivalent documented setup is available.
 
@@ -48,12 +47,17 @@ required `NODE_ENV`, `PORT`, `MONGODB_URI`, `CLIENT_ORIGIN` and `LOG_LEVEL`:
   production. Also drives the session's `allowedModes`.
 - `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS` — general authenticated limiter (default
   600 requests per 60 seconds per session).
+- `OUTBOX_ENABLED`, `OUTBOX_INTERVAL_MS`, `OUTBOX_LEASE_MS`, `OUTBOX_MAX_ATTEMPTS` — the
+  Phase 2 outbox relay (ADR 0017). Defaults: enabled, 1000 ms, 30000 ms, 8 attempts.
+- `REDIS_URL`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` — **optional**
+  (ADR 0018). Redis is never on the correctness path; with all three absent the app runs.
 - `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ORGANIZATION_NAME` — used only by
   `npm run seed`.
 
-`REDIS_URL`, `SESSION_SECRET`, `ACCESS_TOKEN_TTL`, `COOKIE_DOMAIN`, map/geocoding/routing
-providers, `CARRIER_*` and OpenTelemetry are not read in Phase 1; they belong to later
-phases. Keep `.env.example` authoritative for the current list.
+`REDIS_URL` (TCP) is accepted but not required; the usable free provider is REST-only, so
+optional cache/limits would use the REST pair. `SESSION_SECRET`, `ACCESS_TOKEN_TTL`,
+`COOKIE_DOMAIN`, map/geocoding/routing providers, `CARRIER_*` and OpenTelemetry are not read
+yet; they belong to later phases. Keep `.env.example` authoritative for the current list.
 
 Do not prefix secrets with `VITE_`; Vite-prefixed variables are exposed to the browser bundle.
 
@@ -94,12 +98,15 @@ Do not prefix secrets with `VITE_`; Vite-prefixed variables are exposed to the b
 
 ## 7. Redis
 
-- Use TLS connection URL when provider supports/requires it.
-- Set BullMQ retention/removal policies deliberately.
-- Configure retry and stalled-job handling.
-- Monitor memory/evictions and queue depth.
+Redis is **optional** (ADR 0018) and is not used by the Phase 2 event pipeline.
+
+- The correctness path is MongoDB: events, outbox, sessions, audit. Removing Redis cannot
+  lose or duplicate a business event.
+- If a deployment enables the optional REST cache/limits, use the provider's REST API with a
+  bearer token from the server-side environment; never in the frontend bundle or a URL.
 - Do not store irreplaceable business data only in Redis.
-- Verify free-tier limits and command/bandwidth policies.
+- `docker-compose.yml` still offers a Redis service for anyone who has Docker; it is not a
+  requirement and CI does not start it.
 
 ## 8. CI/CD
 

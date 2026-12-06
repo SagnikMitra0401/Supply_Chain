@@ -10,3 +10,7 @@ coverage/
 # local e2e artifacts
 .e2e-backend.log
 .e2e-frontend.log
+
+# Phase 2 e2e/relay artifacts
+.outbox-relay.log
+.vite-realtime.log

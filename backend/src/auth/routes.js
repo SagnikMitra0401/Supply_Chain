@@ -6,6 +6,7 @@ import { createSessionMiddleware } from './middleware.js';
 import { createRateLimiter } from './rateLimit.js';
 import { createAuthStore } from './store.js';
 import { createAuditStore } from '../store/audit.js';
+import { disconnectSessionFor } from '../realtime/registry.js';
 import { verifyAgainstDummy, verifyPassword } from './password.js';
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -118,7 +119,9 @@ export function createAuthRouter({ config, db, rateLimit }) {
   );
 
   router.post('/logout', requireAuth, requireCsrf(config), async (req, res) => {
+    const sessionId = req.auth.session?._id;
     await store.revokeSession(req.auth.session);
+    disconnectSessionFor(sessionId);
     clearAuthCookies(res, config);
     res.status(204).end();
   });

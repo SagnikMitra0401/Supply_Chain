@@ -138,4 +138,7 @@ docker compose up -d
 Docker was not running on the development machine when this repository was set up, so the
 compose path has not been verified there. It is an alternative, not a requirement.
 
-Redis is not used until Phase 2; it is provisioned in the compose file for setup only.
+**Redis is optional and not needed for Phase 2** (ADR 0017, ADR 0018). The event pipeline
+uses a MongoDB outbox relay, and the in-process rate limiter needs no Redis. The compose
+Redis service remains for anyone who has Docker; nothing in the app requires it, and the CI
+workflow does not start it.

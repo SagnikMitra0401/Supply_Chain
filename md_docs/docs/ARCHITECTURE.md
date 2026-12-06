@@ -13,27 +13,27 @@ Use a **modular monolith** for the first release:
 
 This keeps deployment and debugging approachable while preserving clear module boundaries. Extract services only when independent scaling, security isolation or team ownership justifies it.
 
-### 1a. Open infrastructure decisions (Phase 2 — not yet settled)
+### 1a. Infrastructure decisions (Phase 2 — settled)
 
-The bullets below name Socket.IO, BullMQ, Redis and a separate worker because that was the
-planning intent. **Four decisions are still open and must be recorded as ADRs before Phase 2
-implementation starts.** Until then, treat Socket.IO/BullMQ/worker as *the default proposal*,
-not a locked choice:
+Phase 2 infrastructure is decided and recorded:
 
-1. **Transport** — Socket.IO vs Server-Sent Events. Delivery is currently read-only fan-out;
-   SSE is one-way and simpler, Socket.IO buys bidirectional messaging we may not need.
-2. **Redis provisioning** — Docker is unavailable on the development machine. Choose a local
-   `redis-server`, a free managed tier, or install Docker. No paid service without approval
-   (`AGENT_RULES.md` §9).
-3. **Operator write path** — keep synchronous transactional writes and *also* enqueue a
-   notification, or move operator mutations to outbox-driven processing (ADR 0003 constrains
-   correctness, not the migration path).
-4. **Outbox relay host** — run the relay inside the API process, or create a separate
-   `backend/src/worker.js` entry point.
+1. **Transport** — **Socket.IO** (ADR 0016). One gateway inside the Express process, the
+   cookie session reused, the Redis adapter optional and off by default.
+2. **Redis provisioning** — **optional** (ADR 0018). No Docker and no reachable TCP 6379 on
+   the development machine; the usable provider is REST-only. Redis is never on the
+   correctness path.
+3. **Operator write path** — events are still written **synchronously and transactionally**,
+   and the same transaction writes an **outbox** row. Delivery is asynchronous (ADR 0017).
+4. **Outbox relay host** — runs **inside the API process** on an interval, written so it can
+   be started as its own entry point later (ADR 0017).
 
-Current verified state: **no Redis, BullMQ, Socket.IO or worker exists in the codebase, and
-Redis is not configured anywhere.** See `WORKSTREAM_PHASE2_EVENTS.md` §2 for the decision
-owners and blocking order.
+The planning intent was BullMQ on Redis. That is **not** what is built: 6379 is blocked on
+the development network and Upstash REST cannot do blocking pops, so the queue is a MongoDB
+outbox with an atomic claim. See ADRs 0016–0018 for the reasoning and the rejected
+alternatives. `backend/src/worker.js` does not exist; the relay module does.
+
+Current verified state: MongoDB Atlas (replica set, transactions verified), Socket.IO
+installed, outbox relay implemented, Redis absent by design.
 
 ## 2. Logical components
 
@@ -58,12 +58,12 @@ Node.js + Express + Socket.IO on Render.
 - Outbox relay or coordination with worker.
 
 ### Worker
-Node.js process using BullMQ.
+Delivery processing runs as an **outbox relay on MongoDB** (ADR 0017), started inside the
+API process. The relay module is written so it can later run as a separate entry point.
 - Event normalization and domain processing.
-- Outbox dispatch.
+- Outbox dispatch (atomic claim, retry, dead-letter).
 - Analytics materialization.
 - Integration polling/webhook follow-up.
-- Retry and dead-letter handling.
 - Simulation event generation (simulation namespace only).
 
 For a free-tier demonstration where a separate Render background worker is unavailable or uneconomic, run a worker process in a clearly separated process mode on an eligible service or use a local worker. Do not pretend a sleeping single web service is continuously processing jobs. Verify current Render plan support before deployment.
@@ -87,10 +87,10 @@ All provider-specific code is isolated behind interfaces so providers can be rep
 
 1. A carrier webhook, GPS connector, operator command or simulator submits an observation.
 2. API authenticates source, validates payload, resolves organization and normalizes the event envelope.
-3. In one MongoDB transaction, persist the immutable tracking event and an outbox record (where transaction support/configuration is available).
-4. An outbox relay claims pending records and enqueues BullMQ jobs using deterministic job IDs.
-5. Worker processes event idempotently, applies domain transition rules and updates the shipment snapshot.
-6. Worker marks the outbox/job state and records processing outcome.
+3. In one MongoDB transaction, persist the immutable tracking event and an outbox record.
+4. The in-process outbox relay claims pending records with an atomic conditional update.
+5. The relay publishes the event to authorized Socket.IO rooms and marks the record published.
+6. The relay records the processing outcome; failures back off and eventually dead-letter.
 7. An authorized real-time publisher emits a minimal update to relevant Socket.IO rooms.
 8. Client updates marker, route, timeline and affected chart state or invalidates the relevant query.
 9. On reconnect, client requests events after its last acknowledged event cursor.
@@ -121,11 +121,10 @@ If MongoDB transaction support is unavailable in a chosen environment, do not si
 ## 5. Deployment topology
 
 - Vercel: React static/frontend deployment.
-- Render: Node API + Socket.IO service.
-- Render worker: background worker where supported by selected plan; otherwise an explicitly documented demo arrangement.
+- Render: Node API + Socket.IO service (runs the in-process outbox relay).
 - MongoDB Atlas: primary database.
-- Redis provider: BullMQ and optional Socket.IO adapter.
-- Local development: frontend, API, worker, MongoDB Atlas development database or local MongoDB, and Redis.
+- Redis provider: optional, REST-only; never on the correctness path (ADR 0018).
+- Local development: frontend, API (with the relay), MongoDB Atlas development database or local MongoDB. No Redis required.
 
 Do not store uploads or persistent state on Render's ephemeral local filesystem.
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   acknowledgeShipmentException,
   addShipmentNote,
@@ -43,6 +43,8 @@ import {
 import { buildMapList, reconcileSelection } from './map/selection.js';
 import { nextSort, sortShipments } from './map/sort.js';
 import { describeDataFetch } from './health/dataState.js';
+import { createRealtimeClient } from './realtime/socket.js';
+import { mergeTimeline, patchShipment } from './realtime/merge.js';
 import { buildShipmentPayload, coordinateLabel, pointFromLatLng } from './map/createDraft.js';
 import AnalyticsPanel from './analytics/AnalyticsPanel.jsx';
 import {
@@ -55,6 +57,9 @@ import {
 
 const POLL_INTERVAL_MS = 15000;
 const SEARCH_DEBOUNCE_MS = 300;
+function realtimeEnabled() {
+  return typeof import.meta.env !== 'undefined' && import.meta.env.VITE_REALTIME === '1';
+}
 const MUTATE_ROLES = new Set(['org_admin', 'ops_manager', 'dispatcher']);
 const AUDIT_ROLES = new Set(['org_admin', 'ops_manager']);
 const CARRIER_WRITE_ROLES = new Set(['org_admin', 'ops_manager']);
@@ -124,7 +129,9 @@ export default function App() {
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState(null);
   const [pollTick, setPollTick] = useState(0);
+  const [pushState, setPushState] = useState('poll');
   const [mobileView, setMobileView] = useState('map');
+  const selectedIdRef = useRef(null);
 
   const activeOrganization =
     session?.organizations?.find(
@@ -140,6 +147,10 @@ export default function App() {
   const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null;
   const selectedStamp = selected?.updatedAt ?? null;
 
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
   const refreshReadiness = useCallback(async () => {
     setPending(true);
     setReadiness(await checkReadiness());
@@ -152,9 +163,8 @@ export default function App() {
     return () => clearInterval(interval);
   }, [refreshReadiness]);
 
-  // The workspace has no push channel: it polls the same read endpoints a
-  // manual refresh would. The header says "poll 15s" so this never reads as a
-  // live carrier feed (FR-RT-06).
+  // The poll stays the authoritative fallback whether or not a socket is
+  // connected, so the workspace never depends on push delivery for freshness.
   useEffect(() => {
     if (!session) return undefined;
 
@@ -312,6 +322,71 @@ export default function App() {
       error: response.ok ? null : errorMessage(response),
     };
   }, []);
+
+  // Realtime is opt-in until the gateway is verified. The poll above always
+  // stays on, so a dropped socket only changes the header label, not freshness.
+  useEffect(() => {
+    if (!session || !realtimeEnabled()) {
+      setPushState('poll');
+      return undefined;
+    }
+
+    const client = createRealtimeClient({
+      onEvent: (event, meta) => {
+        const shipmentId = event?.shipmentId ?? meta?.shipmentId ?? null;
+        if (!shipmentId) {
+          // The frozen organization-room payload does not carry a shipment id,
+          // so the client cannot route it safely. Refetch instead of guessing.
+          setPollTick((previous) => previous + 1);
+          const selectedNow = selectedIdRef.current;
+          if (!selectedNow) return;
+          readEvents(selectedNow).then((result) => {
+            if (selectedIdRef.current !== selectedNow) return;
+            setEvents(result.events);
+            setEventsError(result.error);
+          });
+          return;
+        }
+
+        setShipments((previous) => {
+          const index = previous.findIndex((row) => row.id === shipmentId);
+          if (index === -1) return previous;
+          const patched = patchShipment(previous[index], event);
+          if (patched === previous[index]) return previous;
+          const next = [...previous];
+          next[index] = patched;
+          return next;
+        });
+        setMapShipments((previous) => {
+          const index = previous.findIndex((row) => row.id === shipmentId);
+          if (index === -1) return previous;
+          const patched = patchShipment(previous[index], event);
+          if (patched === previous[index]) return previous;
+          const next = [...previous];
+          next[index] = patched;
+          return next;
+        });
+
+        if (shipmentId === selectedIdRef.current) {
+          setEvents((previous) => mergeTimeline(previous, event));
+        }
+      },
+      onResync: () => {
+        setPollTick((previous) => previous + 1);
+        const shipmentId = selectedIdRef.current;
+        if (!shipmentId) return;
+        readEvents(shipmentId).then((result) => {
+          if (selectedIdRef.current !== shipmentId) return;
+          setEvents(result.events);
+          setEventsError(result.error);
+        });
+      },
+      onStateChange: setPushState,
+    });
+
+    client.connect();
+    return () => client.close();
+  }, [session, readEvents]);
 
   useEffect(() => {
     if (!selectedId || !session) {
@@ -812,7 +887,7 @@ export default function App() {
       ? 'No shipments match these filters. Clear them to widen the view.'
       : 'No shipments in this organization yet. Create the first one from the map.';
   const pickMode = draft.active && (draft.step === 'origin' || draft.step === 'destination');
-  const fetchedLabel = describeDataFetch(fetchedAt);
+  const fetchedLabel = describeDataFetch(fetchedAt, Date.now(), { pushState });
   const sortedShipments = sortShipments(shipments, sort);
   const mapList = buildMapList(mapShipments, selected);
   const exceptionCount = shipments.filter((shipment) => shipment.status === 'exception').length;
@@ -828,6 +903,7 @@ export default function App() {
         syncError={shipmentsError}
         exceptionCount={exceptionCount}
         mode={filters.mode}
+        pushState={pushState}
         canCreate={canMutate}
         switching={switching}
         switchError={switchError ?? sessionError}

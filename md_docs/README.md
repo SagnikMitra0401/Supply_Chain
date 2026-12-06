@@ -19,7 +19,8 @@
 | `AGENT_RULES.md` | Mandatory instructions for AI coding agents and contributors |
 | `WORKSTREAM.md` | Phase 1 M8 workstream plan and file-ownership rules (historical) |
 | `WORKSTREAM_PHASE2.md` | Phase 1 close-out (batch 2) workstream plan (historical) |
-| `WORKSTREAM_PHASE2_EVENTS.md` | **Current** Phase 2 event-pipeline workstream plan and batch ownership |
+| `WORKSTREAM_PHASE2_EVENTS.md` | Earlier Phase 2 planning (historical; transport/queue decisions superseded) |
+| `WORKSTREAM_PHASE2_BUILD.md` | **Current** Phase 2 build plan, frozen contracts and lane ownership |
 | `docs/REQUIREMENTS.md` | Functional requirements and measurable quality requirements |
 | `docs/ARCHITECTURE.md` | System boundaries, components, deployment shape and key flows |
 | `docs/MAP_UX.md` | Map-first interaction model and map behaviour |
@@ -33,7 +34,7 @@
 | `docs/ROADMAP.md` | Delivery phases and definition of done |
 | `docs/DESIGN_SYSTEM.md` | Visual language and interaction consistency |
 | `docs/DESIGN_GAPS.md` | Living design gap register with owners, criteria and status |
-| `docs/adr/` | Architecture Decision Records (`0001`–`0015`); one file per material decision |
+| `docs/adr/` | Architecture Decision Records (`0001`–`0018`); one file per material decision |
 | `docs/RESEARCH_REFERENCES.md` | Official documentation and external references checked during planning |
 
 ## Fulfillment re-plan (2026-12-06)
@@ -47,8 +48,14 @@ implementing Phase 2 onward, read these decisions:
 - ADR 0014 — pooled hub-zone capacity and FEFO spoilage/write-off.
 - ADR 0015 — AI is an advisor, not an authority; deterministic-first ladder.
 
-The event pipeline (Phase 2) must be built against the full vocabulary in
-`EVENT_PIPELINE.md` §1a, not shipment-only.
+## Phase 2 build decisions (2026-12-06)
+
+- ADR 0016 — Socket.IO transport, Redis adapter optional.
+- ADR 0017 — the queue is a MongoDB outbox relay with an atomic claim, not BullMQ; Redis is
+  not required because outbound TCP 6379 is unreachable on the development network.
+- ADR 0018 — Redis is optional and REST-only; never on the correctness path.
+
+The event pipeline is still built against the full vocabulary in `EVENT_PIPELINE.md` §1a.
 
 ## Source-of-truth rules
 

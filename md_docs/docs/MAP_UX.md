@@ -38,7 +38,7 @@ A single 48px row containing:
 - **4-part connection & health telemetry:** Separate, honest indicators for:
   1. **API** availability (`/health`, `/ready`)
   2. **Database** readiness (`mongodb` check)
-  3. **Real-time / push** state (`poll 15s` in Phase 1; WebSocket state in Phase 2 — never fake a live stream)
+  3. **Real-time / push** state (`poll 15s` while the socket is not connected and subscribed; `live` only after a subscription ack — never fake a live stream)
   4. **Last successful sync** age, plus manual re-check
 - **Operational shortcuts:** Persistent `SIMULATION` flag when viewing simulated or combined data, active exception count shortcut, and primary `New shipment` action (permission-gated).
 
@@ -99,7 +99,10 @@ Thresholds live in one shared constant (`FRESHNESS_THRESHOLDS_MS` in `frontend/s
 
 ## 5. Real-time & simulation UX contracts
 
-- **Honest connection state (Phase 1 vs Phase 2):** Until Phase 2 Socket.IO delivery is wired, the workspace polls every 15s and explicitly states `"updates are not pushed"`. When Phase 2 Socket.IO is active, the Push indicator reflects live socket connection, disconnection, and cursor-based resync.
+- **Honest connection state:** The workspace fetches the read endpoints on a 15 s poll and states what that poll is (`poll 15s`). When Phase 2 Socket.IO delivery is enabled (the client flag `VITE_REALTIME=1`, off by default until the gateway is verified), the browser opens a Socket.IO connection to the `/events` namespace on the same origin, authenticating with the existing session cookie — no token is placed in JavaScript, and no separate auth path exists.
+  - **Push indicator:** `live` appears only after the server acknowledges a `subscribe` and the socket is connected. Otherwise — realtime flag off, socket connecting, disconnected or denied — the indicator says `poll 15s` and its `title` explains which state it is. The poll continues to run either way, so a dropped socket degrades to polling rather than to stale data (FR-RT-06, DESIGN_SYSTEM anti-slop 12). There is no pulse or glow.
+  - **Cursor and resync:** The client subscribes with `{ scope: 'organization' }` (or `{ scope: 'shipment', shipmentId }`), keeps the last acknowledged cursor, and sends `resume { cursor }` on reconnect to replay missed events. Delivery is at-least-once, so the client deduplicates by event id and applies each event once. A `resync-required` reply means the cursor is outside the retained window; the client then refetches the list and the selected shipment's timeline from the REST endpoints rather than pretending the gap was filled.
+  - **Applying an event:** An event for the selected shipment is merged into the timeline and the row is patched in place; an event for another listed shipment updates that row only. Selection is preserved and the list is not reordered until the next authoritative fetch. Late events that are older than the row's `updatedAt` do not overwrite newer state.
 - **Simulation isolation:** Operational views default to `live`. Selecting `simulation` or `all` displays the persistent header `SIMULATION` flag alongside per-row `SIM` chips and dashed marker rings.
 
 ---

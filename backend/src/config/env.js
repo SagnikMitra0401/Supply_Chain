@@ -7,6 +7,11 @@ const DEFAULT_NODE_ENV = 'development';
 // while still bounding an abusive client. 600 requests per minute per session.
 const DEFAULT_RATE_WINDOW_SECONDS = 60;
 const DEFAULT_RATE_MAX = 600;
+// Phase 2 outbox relay. The relay is in-process (ADR 0017); these bound its
+// poll interval, the claim lease and the retry budget.
+const DEFAULT_OUTBOX_INTERVAL_MS = 1000;
+const DEFAULT_OUTBOX_LEASE_MS = 30000;
+const DEFAULT_OUTBOX_MAX_ATTEMPTS = 8;
 
 export function loadEnv(source = process.env) {
   const errors = [];
@@ -65,6 +70,41 @@ export function loadEnv(source = process.env) {
     errors,
   });
 
+  const outboxEnabled = readBoolean(source.OUTBOX_ENABLED, true);
+  if (outboxEnabled === null) {
+    errors.push('OUTBOX_ENABLED must be true or false.');
+  }
+
+  const outboxIntervalMs = readInteger(source.OUTBOX_INTERVAL_MS, DEFAULT_OUTBOX_INTERVAL_MS, {
+    min: 100,
+    max: 60000,
+    name: 'OUTBOX_INTERVAL_MS',
+    errors,
+  });
+  const outboxLeaseMs = readInteger(source.OUTBOX_LEASE_MS, DEFAULT_OUTBOX_LEASE_MS, {
+    min: 5000,
+    max: 600000,
+    name: 'OUTBOX_LEASE_MS',
+    errors,
+  });
+  const outboxMaxAttempts = readInteger(source.OUTBOX_MAX_ATTEMPTS, DEFAULT_OUTBOX_MAX_ATTEMPTS, {
+    min: 1,
+    max: 50,
+    name: 'OUTBOX_MAX_ATTEMPTS',
+    errors,
+  });
+
+  // Redis is optional and never on the correctness path (ADR 0018). Both the
+  // TCP URL (unused by Phase 2 code) and the REST pair are accepted so a
+  // deployment can document what it has; neither is required.
+  const redisUrl = readOptionalUrl(source.REDIS_URL, 'REDIS_URL', errors);
+  const redisRestUrl = readOptionalUrl(
+    source.UPSTASH_REDIS_REST_URL,
+    'UPSTASH_REDIS_REST_URL',
+    errors,
+  );
+  const redisRestToken = readOptionalString(source.UPSTASH_REDIS_REST_TOKEN);
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
@@ -81,6 +121,18 @@ export function loadEnv(source = process.env) {
       rateLimit: {
         windowMs: rateLimitWindowSeconds * 1000,
         max: rateLimitMax,
+      },
+      outbox: {
+        enabled: outboxEnabled === true,
+        intervalMs: outboxIntervalMs,
+        leaseMs: outboxLeaseMs,
+        maxAttempts: outboxMaxAttempts,
+      },
+      redis: {
+        url: redisUrl,
+        restUrl: redisRestUrl,
+        restToken: redisRestToken,
+        configured: Boolean(redisRestUrl && redisRestToken),
       },
     },
   };
@@ -127,6 +179,33 @@ function readBoolean(value, fallback) {
   if (normalized === 'true') return true;
   if (normalized === 'false') return false;
   return null;
+}
+
+function readOptionalUrl(value, name, errors) {
+  if (value === undefined || String(value).trim() === '') return null;
+
+  const trimmed = String(value).trim();
+  if (hasPlaceholder(trimmed)) {
+    errors.push(`${name} still contains a placeholder.`);
+    return null;
+  }
+
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'redis:' && url.protocol !== 'rediss:' && url.protocol !== 'https:') {
+      errors.push(`${name} must use redis:, rediss: or https:.`);
+      return null;
+    }
+    return trimmed;
+  } catch {
+    errors.push(`${name} must be a valid URL.`);
+    return null;
+  }
+}
+
+function readOptionalString(value) {
+  if (value === undefined || String(value).trim() === '') return null;
+  return String(value).trim();
 }
 
 function readInteger(value, fallback, { min, max, name, errors }) {

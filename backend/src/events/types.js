@@ -1,0 +1,45 @@
+export const EVENT_TYPES = Object.freeze([
+  'shipment.created',
+  'shipment.status_changed',
+  'shipment.carrier_assigned',
+  'shipment.note_added',
+  'shipment.exception_acknowledged',
+  'shipment.exception_resolved',
+  'shipment.location_updated',
+  'order.placed',
+  'order.allocated',
+  'order.partially_allocated',
+  'order.fulfilled',
+  'order.cancelled',
+  'inventory.received',
+  'inventory.reserved',
+  'inventory.reservation_released',
+  'inventory.dispatched',
+  'inventory.transferred',
+  'inventory.written_off',
+  'inventory.adjusted',
+  'batch.expired',
+  'batch.at_risk',
+  'transfer.dispatched',
+  'transfer.received',
+  'return.requested',
+  'return.approved',
+  'return.received',
+  'return.inspected',
+  'return.closed',
+  'return.denied',
+  'replenishment.proposed',
+  'replenishment.approved',
+  'replenishment.rejected',
+  'production.rate_changed',
+  'production.disruption_started',
+  'production.disruption_recovered',
+  'capacity.threshold_reached',
+  'capacity.exceeded',
+]);
+
+export const EVENT_TYPE_SET = new Set(EVENT_TYPES);
+
+export function isKnownEventType(value) {
+  return typeof value === 'string' && EVENT_TYPE_SET.has(value);
+}

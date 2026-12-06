@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { canSwitchOrganization } from '../session/organizationSwitch.js';
 
 const POLL_SECONDS = 15;
+const PUSH_POLL_TEXT = `poll ${POLL_SECONDS}s`;
 
 // The freshness labels are time-based, so the header re-renders on a slow tick
 // instead of freezing the "synced 4s ago" text at first paint.
@@ -58,6 +59,30 @@ export function simulationFlag(mode) {
   return null;
 }
 
+// Only a connected, subscribed socket may read as 'live'. Everything else is
+// the 15 s poll, and the title says which one it is (FR-RT-06, anti-slop 12).
+export function pushIndicator(pushState) {
+  if (pushState === 'live') {
+    return {
+      tone: 'good',
+      val: 'live',
+      title: `A Socket.IO connection to /events is open and subscribed. Polling every ${POLL_SECONDS} s still runs as a fallback.`,
+    };
+  }
+  if (pushState === 'connecting') {
+    return {
+      tone: 'idle',
+      val: PUSH_POLL_TEXT,
+      title: `A Socket.IO connection is being established; until it subscribes the workspace polls every ${POLL_SECONDS} s.`,
+    };
+  }
+  return {
+    tone: 'idle',
+    val: PUSH_POLL_TEXT,
+    title: `No event stream is connected; the workspace polls the API every ${POLL_SECONDS} s.`,
+  };
+}
+
 export default function Header({
   session,
   activeOrganization,
@@ -67,6 +92,7 @@ export default function Header({
   syncError,
   exceptionCount,
   mode,
+  pushState = 'poll',
   canCreate,
   switching,
   switchError,
@@ -90,6 +116,7 @@ export default function Header({
   const syncTone = syncError ? 'bad' : fetchedAt ? 'good' : 'idle';
   const syncText = syncError ? 'failed' : fetchedAt ? elapsedLabel(fetchedAt, now) : 'waiting';
   const flag = simulationFlag(mode);
+  const push = pushIndicator(pushState);
 
   return (
     <header className="topbar">
@@ -184,13 +211,10 @@ export default function Header({
           <span className="conn__key">DB</span>
           <span className="conn__val">{checking ? '…' : database ? 'ready' : 'unavailable'}</span>
         </span>
-        <span
-          className="conn__item conn__item--idle"
-          title="No event stream is configured; the workspace polls the API"
-        >
+        <span className={`conn__item conn__item--${push.tone}`} title={push.title}>
           <span className="conn__dot" aria-hidden="true" />
           <span className="conn__key">Push</span>
-          <span className="conn__val">poll {POLL_SECONDS}s</span>
+          <span className="conn__val">{push.val}</span>
         </span>
         <span
           className={`conn__item conn__item--${syncTone}`}

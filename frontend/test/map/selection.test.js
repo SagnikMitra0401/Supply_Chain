@@ -63,4 +63,12 @@ describe('honest data fetch state', () => {
     const text = describeDataFetch(new Date(now - 1000).toISOString(), now);
     expect(text).not.toMatch(/real-?time|connected|live updates/i);
   });
+
+  it('stops saying updates are not pushed once the socket is live', () => {
+    const text = describeDataFetch(new Date(now - 5 * 60_000).toISOString(), now, {
+      pushState: 'live',
+    });
+
+    expect(text).toBe('Shipments fetched 5 min ago. Push events are being applied.');
+  });
 });

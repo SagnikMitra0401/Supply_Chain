@@ -1,10 +1,12 @@
-import { randomUUID } from 'node:crypto';
 import { HttpError } from '../auth/httpError.js';
 import { ValidationError } from '../domain/validation.js';
 import { openExceptionRecord } from '../domain/exceptions.js';
 import { validateShipmentInput } from '../domain/shipments.js';
 import { normalizeReference } from '../domain/reference.js';
 import { FRESHNESS_THRESHOLDS_MS } from '../domain/shipmentFilters.js';
+import { buildEnvelope } from '../events/envelope.js';
+import { enqueueOutbox } from '../events/outbox.js';
+import { insertEventOnce } from '../events/store.js';
 import { toObjectId } from '../lib/ids.js';
 
 export function createShipmentStore(db) {
@@ -25,33 +27,42 @@ export function createShipmentStore(db) {
       actorId = null,
       correlationId = null,
       occurredAt,
+      eventId = null,
+      idempotencyKey = null,
+      payload = {},
     },
   ) {
-    const receivedAt = new Date();
-    await trackingEvents.insertOne(
-      {
-        organizationId: shipment.organizationId,
-        shipmentId: shipment._id,
-        eventId: randomUUID(),
-        eventType,
-        sourceType: 'operator',
-        mode: shipment.mode,
-        occurredAt,
-        receivedAt,
-        sequence: shipment.lastEventSequence,
-        fromStatus,
-        toStatus,
-        carrierId,
-        location: shipment.currentLocation ?? null,
-        locationType: shipment.locationType ?? 'unknown',
-        actorType: actorId ? 'user' : 'system',
-        actorId: actorId ?? null,
-        note,
-        correlationId: correlationId ?? null,
-        schemaVersion: 1,
-      },
-      { session },
-    );
+    const event = buildEnvelope({
+      eventId: eventId ?? undefined,
+      idempotencyKey: idempotencyKey ?? undefined,
+      organizationId: shipment.organizationId,
+      shipmentId: shipment._id,
+      eventType,
+      sourceType: 'operator',
+      mode: shipment.mode,
+      occurredAt,
+      effectiveAt: occurredAt,
+      receivedAt: new Date(),
+      sequence: shipment.lastEventSequence,
+      location: shipment.currentLocation ?? null,
+      locationType: shipment.locationType ?? 'unknown',
+      actorId,
+      payload,
+      schemaVersion: 1,
+    });
+
+    const document = {
+      ...event,
+      fromStatus,
+      toStatus,
+      carrierId,
+      note,
+      correlationId: correlationId ?? null,
+    };
+
+    const existing = await insertEventOnce(session, document);
+    if (existing.inserted) await enqueueOutbox(session, document);
+    return existing.event;
   }
 
   async function appendAudit(
