@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  acknowledgeShipmentException,
   addShipmentNote,
   assignShipmentCarrier,
   changeShipmentStatus,
@@ -9,6 +10,7 @@ import {
   errorMessage,
   getAnalyticsOverview,
   getAnalyticsThroughput,
+  getShipment,
   listCarriers,
   listHubs,
   listMapShipments,
@@ -16,6 +18,7 @@ import {
   listShipmentEvents,
   listShipments,
   loadSession,
+  resolveShipmentException,
   signIn,
   signOut,
   switchOrganization,
@@ -55,6 +58,8 @@ const SEARCH_DEBOUNCE_MS = 300;
 const MUTATE_ROLES = new Set(['org_admin', 'ops_manager', 'dispatcher']);
 const AUDIT_ROLES = new Set(['org_admin', 'ops_manager']);
 const CARRIER_WRITE_ROLES = new Set(['org_admin', 'ops_manager']);
+const EXCEPTION_ACKNOWLEDGE_ROLES = new Set(['org_admin', 'ops_manager', 'dispatcher']);
+const EXCEPTION_RESOLVE_ROLES = new Set(['org_admin', 'ops_manager']);
 const EMPTY_DRAFT = { active: false, step: null, origin: null, destination: null };
 const analyticsTimeZone = browserTimeZone();
 // An operator creates live shipments unless they deliberately choose simulation.
@@ -93,6 +98,7 @@ export default function App() {
   const [auditError, setAuditError] = useState(null);
   const [mutating, setMutating] = useState(false);
   const [mutationError, setMutationError] = useState(null);
+  const [exceptionError, setExceptionError] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [searchDraft, setSearchDraft] = useState('');
   const [viewport, setViewport] = useState(null);
@@ -125,6 +131,12 @@ export default function App() {
       (organization) => organization.id === session.activeOrganizationId,
     ) ?? null;
   const canReadAudit = Boolean(activeOrganization && AUDIT_ROLES.has(activeOrganization.role));
+  const canAcknowledgeException = Boolean(
+    activeOrganization && EXCEPTION_ACKNOWLEDGE_ROLES.has(activeOrganization.role),
+  );
+  const canResolveException = Boolean(
+    activeOrganization && EXCEPTION_RESOLVE_ROLES.has(activeOrganization.role),
+  );
   const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null;
   const selectedStamp = selected?.updatedAt ?? null;
 
@@ -474,6 +486,7 @@ export default function App() {
     setAuditLoading(false);
     setMutationError(null);
     setMutating(false);
+    setExceptionError(null);
     setFilters(EMPTY_FILTERS);
     setSearchDraft('');
     setViewport(null);
@@ -533,6 +546,7 @@ export default function App() {
     setAuditEntries([]);
     setAuditError(null);
     setMutationError(null);
+    setExceptionError(null);
     setDraft(EMPTY_DRAFT);
     setForm(EMPTY_FORM);
     setCreateError(null);
@@ -548,6 +562,7 @@ export default function App() {
   const handleSelect = useCallback((identity) => {
     setSelectedId(identity);
     setMutationError(null);
+    setExceptionError(null);
   }, []);
 
   const handleViewportChange = useCallback((bbox) => {
@@ -676,17 +691,29 @@ export default function App() {
     await refreshAnalytics();
   };
 
-  const applyMutation = async (mutate, successMessage) => {
+  const applyMutation = async (mutate, successMessage, errorSetter = setMutationError) => {
     if (!selectedId) return false;
 
     setMutating(true);
     setMutationError(null);
+    if (errorSetter !== setMutationError) errorSetter(null);
 
     const response = await mutate(selectedId);
 
     if (!response.ok) {
       setMutating(false);
-      setMutationError(errorMessage(response));
+      errorSetter(errorMessage(response));
+      // A 409 EXCEPTION_NOT_OPEN means the server moved on (already
+      // acknowledged or resolved, possibly by another operator). Refetch so the
+      // panel re-renders from the authoritative state instead of guessing.
+      if (response.status === 409 && response.body?.error?.code === 'EXCEPTION_NOT_OPEN') {
+        const fresh = await getShipment(selectedId);
+        if (fresh.ok) {
+          setShipments((previous) =>
+            previous.map((entry) => (entry.id === fresh.body.id ? fresh.body : entry)),
+          );
+        }
+      }
       return false;
     }
 
@@ -725,6 +752,19 @@ export default function App() {
   const handleAddNote = (note) =>
     applyMutation((shipmentId) => addShipmentNote(shipmentId, note), 'Operational note added.');
 
+  const handleAcknowledgeException = (note) =>
+    applyMutation(
+      (shipmentId) => acknowledgeShipmentException(shipmentId, note),
+      'Exception acknowledged.',
+      setExceptionError,
+    );
+
+  const handleResolveException = (reason) =>
+    applyMutation(
+      (shipmentId) => resolveShipmentException(shipmentId, reason),
+      'Exception resolved.',
+      setExceptionError,
+    );
   const handleCreateCarrier = async (name) => {
     setCarrierCreating(true);
     setCarrierFormError(null);
@@ -938,11 +978,16 @@ export default function App() {
                   : null
               }
               canUpdate={canMutate}
+              canAcknowledgeException={canAcknowledgeException}
+              canResolveException={canResolveException}
               busy={mutating}
               error={mutationError}
+              exceptionError={exceptionError}
               onStatusChange={handleStatusChange}
               onAssignCarrier={handleAssignCarrier}
               onAddNote={handleAddNote}
+              onAcknowledgeException={handleAcknowledgeException}
+              onResolveException={handleResolveException}
               onClear={() => handleSelect(null)}
             />
           )}

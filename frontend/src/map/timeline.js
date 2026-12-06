@@ -14,6 +14,8 @@ export function eventSummary(event) {
   if (event.eventType === 'shipment.created') return 'Shipment created';
   if (event.eventType === 'shipment.carrier_assigned') return 'Carrier assigned';
   if (event.eventType === 'shipment.note_added') return 'Operational note added';
+  if (event.eventType === 'shipment.exception_acknowledged') return 'Exception acknowledged';
+  if (event.eventType === 'shipment.exception_resolved') return 'Exception resolved';
 
   if (event.eventType === 'shipment.status_changed') {
     const from = statusMeta(event.fromStatus).label.toLowerCase();
@@ -62,6 +64,8 @@ export function auditSummary(entry) {
   }
   if (entry.action === 'shipment.status_changed') return 'Status change recorded';
   if (entry.action === 'shipment.note_added') return 'Operational note recorded';
+  if (entry.action === 'shipment.exception_acknowledged') return 'Exception acknowledged';
+  if (entry.action === 'shipment.exception_resolved') return 'Exception resolved';
 
   return 'Operational change recorded';
 }

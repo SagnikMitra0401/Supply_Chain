@@ -2,7 +2,7 @@
 
 Playwright click tests that drive the real frontend against the real API and a real
 MongoDB database. They exist to prove that the frontend and backend changes work
-*together*, which unit tests cannot show.
+_together_, which unit tests cannot show.
 
 ## What is tested
 
@@ -23,6 +23,11 @@ browser:
 
 `tests/visual.spec.js` writes screenshots to `screenshots/` for human review. It is
 not an assertion of visual correctness and is not part of the pass/fail gate.
+
+`tests/exception.spec.js` covers the exception surface: a shipment driven into the
+`exception` status shows the panel, can be acknowledged and then resolved with a required
+reason, a shipment without an exception record shows no panel, and a resolved exception
+offers no second resolve control.
 
 ## Prerequisites
 

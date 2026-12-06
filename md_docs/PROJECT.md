@@ -71,12 +71,14 @@ Non-shipment administration (user profile, organization settings, credentials) m
 
 ## 5. Core capabilities and phased delivery
 
-### Phase 1 — Map-first MVP (functional scope delivered; one item deferred)
+### Phase 1 — Map-first MVP (closed 2026-12-06)
 
-Functional scope is delivered and verified (194 backend, 204 frontend and 22 browser
-assertions observed green on 2026-12-06). **Phase 1 is not formally closed:** the exception
-surface (gap 26) is deferred to Phase 1.5, and gap 25 is a standing contract guard rather
-than a defect. See `ROADMAP.md` for the exit criteria and the exact remaining items.
+Functional scope is delivered and verified (217 backend, 239 frontend and 25 browser
+assertions observed green on 2026-12-06). **Phase 1 is closed.** The exception surface
+(gap 26) was built rather than deferred — acknowledge/resolve commands with an audited
+detail-rail panel — and gap 25 is a standing contract guard rather than a defect. See
+`ROADMAP.md` for the exit criteria and the close-out evidence.
+
 1. Cookie-session authentication, CSRF protection, and organization-scoped RBAC.
 2. Shipment, carrier, and hub domain models with geospatial and uniqueness indexes.
 3. Map-first three-pane operations console (navigation list, dominant map, structured detail rail).
@@ -86,31 +88,37 @@ than a defect. See `ROADMAP.md` for the exit criteria and the exact remaining it
 7. Explicit live/simulation isolation and honest fetch/readiness telemetry (distinguishing API, database, real-time push, and last sync).
 
 ### Phase 2 — Event pipeline & real-time delivery
+
 - Canonical immutable event schema, idempotency keys, and late/out-of-order protection — **built to the fulfillment vocabulary from the start** (`EVENT_PIPELINE.md`), not shipment-only.
 - Transactional outbox + BullMQ worker on Redis.
 - Authorized Socket.IO rooms with cursor/sequence-based reconnect and resync.
 
 ### Phase 3 — Fulfillment domain (ADRs 0011, 0012, 0014)
+
 - Product catalogue, batches with expiry and serials, and the inventory movement ledger.
 - Orders, order lines, allocations with split support, reservations, and pooled hub capacity per zone.
 - Multi-leg shipments (`transfer`, `delivery`, `return`) with FEFO dispatch and write-off tracking.
 - Fulfillment analytics: fill rate, split-order rate, stockout rate, write-off rate.
 
 ### Phase 4 — Supply simulation & reliability (ADR 0013)
+
 - Production sites with seasonal rates and disruption events.
 - Replenishment policy (reorder point → proposed transfer/production → approval).
 - Named simulation scenarios with start, pause, resume, speed, step, and stop on one accelerated clock.
 - Route legs, hub hand-offs, and deterministic replay; failure drills and load baselines.
 
 ### Phase 5 — Real integrations & security hardening
+
 - Carrier/GPS provider adapters behind normalized interfaces.
 - Security checklist completion, retention and privacy workflows, runbooks.
 
 ### Phase 6 — Intelligence (deterministic-first, ADR 0015)
+
 - Forecasting, spoilage-risk prediction and ranking; the read-only AI advisor behind a flag.
 - ML only when it beats a baseline on real history; never on the mutation path.
 
 ### Phase 7 — Scale & high availability
+
 - Multi-instance horizontal scaling only when measured load requires it.
 
 ---
@@ -122,7 +130,7 @@ movement are in scope; warehouse labour and money are not.
 
 - **Warehouse operations**: bin locations, pick waves, put-away, cycle counts,
   labour management and supplier purchase-order workflow. (Fulfillment inventory —
-  available-to-promise per hub, reservations, transfers, receipts — *is* in scope.)
+  available-to-promise per hub, reservations, transfers, receipts — _is_ in scope.)
 - **Money**: pricing, invoicing, payments, refunds and credit notes. Returns settle
   as replacement, exchange or denial (ADR 0011, ADR 0014).
 - Full ERP, customs brokerage, or a general WMS/ERP replacement.

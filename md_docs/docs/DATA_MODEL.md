@@ -58,8 +58,21 @@ A shipment is one **transport leg**, not the fulfillment aggregate (ADR 0012).
 - `plannedRoute` (optional geometry/provider reference)
 - `expectedDeliveryAt`
 - `deliveredAt`
+- `exception` (nullable): operational evidence about the current exception, not a stock or status authority
+  - `state`: `open | acknowledged | resolved`
+  - `openedAt`, `openedBy` (actor id, nullable)
+  - `acknowledgedAt`, `acknowledgedBy` (nullable)
+  - `resolvedAt`, `resolvedBy` (nullable)
+  - `resolutionNote` (required string when resolved, otherwise nullable)
 - `lastEventSequence`
 - `createdAt`, `updatedAt`
+
+The `exception` block is `null` on creation. A status transition into `exception` opens a fresh
+record (`state: 'open'`, `openedAt` = now, `openedBy` = actor) in the same transactional update;
+a transition out of `exception` leaves it untouched, and a later transition back in replaces it.
+Acknowledge and resolve mutate only this block and append to `trackingEvents`; they never change
+`status`, quantity or location. Resolve is allowed from `open` or `acknowledged`, and its
+`note` is copied into `resolutionNote`.
 
 Indexes:
 - Unique `{ organizationId: 1, reference: 1, mode: 1 }` (confirm reference reuse policy).
@@ -75,7 +88,8 @@ Written by `appendEvent` in `backend/src/store/shipments.js` for operator action
 - `organizationId`
 - `shipmentId`
 - `eventId` (generated UUID; globally unique within organization)
-- `eventType`
+- `eventType` (`shipment.created`, `shipment.status_changed`, `shipment.carrier_assigned`,
+  `shipment.note_added`, `shipment.exception_acknowledged`, `shipment.exception_resolved`)
 - `sourceType`: `operator` (Phase 1 writes only operator events)
 - `mode`: `live | simulation`
 - `occurredAt` (domain time of the action)

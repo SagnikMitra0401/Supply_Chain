@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../auth/httpError.js';
 import { ValidationError } from '../domain/validation.js';
+import { openExceptionRecord } from '../domain/exceptions.js';
 import { validateShipmentInput } from '../domain/shipments.js';
 import { normalizeReference } from '../domain/reference.js';
 import { FRESHNESS_THRESHOLDS_MS } from '../domain/shipmentFilters.js';
@@ -106,6 +107,7 @@ export function createShipmentStore(db) {
         plannedRoute: null,
         expectedDeliveryAt: fields.expectedDeliveryAt,
         deliveredAt: null,
+        exception: null,
         lastEventSequence: 1,
         createdAt: now,
         updatedAt: now,
@@ -228,6 +230,9 @@ export function createShipmentStore(db) {
         const now = new Date();
         const changes = { status: toStatus, updatedAt: now };
         if (toStatus === 'delivered') changes.deliveredAt = now;
+        if (toStatus === 'exception') {
+          changes.exception = openExceptionRecord({ actorId, at: now });
+        }
 
         const updated = await shipments.findOneAndUpdate(
           { _id: id, organizationId: organization, status: fromStatus },
@@ -256,6 +261,127 @@ export function createShipmentStore(db) {
           correlationId,
           occurredAt: now,
           metadata: { fromStatus, toStatus },
+        });
+
+        return updated;
+      });
+    },
+
+    async acknowledgeException({
+      organizationId,
+      shipmentId,
+      note = null,
+      actorId = null,
+      correlationId = null,
+    }) {
+      const organization = toObjectId(organizationId);
+      const id = toObjectId(shipmentId);
+      if (!organization || !id) return null;
+
+      return withTransaction(db, async (session) => {
+        const previous = await shipments.findOne(
+          { _id: id, organizationId: organization },
+          { session },
+        );
+        if (!previous) return null;
+
+        const now = new Date();
+        const updated = await shipments.findOneAndUpdate(
+          { _id: id, organizationId: organization, 'exception.state': 'open' },
+          {
+            $set: {
+              'exception.state': 'acknowledged',
+              'exception.acknowledgedAt': now,
+              'exception.acknowledgedBy': actorId ?? null,
+              updatedAt: now,
+            },
+            $inc: { lastEventSequence: 1 },
+          },
+          { returnDocument: 'after', session },
+        );
+        if (!updated) return null;
+
+        await appendEvent(session, {
+          shipment: updated,
+          eventType: 'shipment.exception_acknowledged',
+          note,
+          actorId,
+          correlationId,
+          occurredAt: now,
+        });
+
+        await appendAudit(session, {
+          organizationId: organization,
+          actorId,
+          action: 'shipment.exception_acknowledged',
+          resourceId: id,
+          reason: note,
+          correlationId,
+          occurredAt: now,
+          metadata: { previousState: previous.exception.state, state: 'acknowledged' },
+        });
+
+        return updated;
+      });
+    },
+
+    async resolveException({
+      organizationId,
+      shipmentId,
+      note,
+      actorId = null,
+      correlationId = null,
+    }) {
+      const organization = toObjectId(organizationId);
+      const id = toObjectId(shipmentId);
+      if (!organization || !id) return null;
+
+      return withTransaction(db, async (session) => {
+        const previous = await shipments.findOne(
+          { _id: id, organizationId: organization },
+          { session },
+        );
+        if (!previous) return null;
+
+        const now = new Date();
+        const updated = await shipments.findOneAndUpdate(
+          {
+            _id: id,
+            organizationId: organization,
+            'exception.state': { $in: ['open', 'acknowledged'] },
+          },
+          {
+            $set: {
+              'exception.state': 'resolved',
+              'exception.resolvedAt': now,
+              'exception.resolvedBy': actorId ?? null,
+              'exception.resolutionNote': note,
+              updatedAt: now,
+            },
+            $inc: { lastEventSequence: 1 },
+          },
+          { returnDocument: 'after', session },
+        );
+        if (!updated) return null;
+
+        await appendEvent(session, {
+          shipment: updated,
+          eventType: 'shipment.exception_resolved',
+          note,
+          actorId,
+          correlationId,
+          occurredAt: now,
+        });
+
+        await appendAudit(session, {
+          organizationId: organization,
+          actorId,
+          action: 'shipment.exception_resolved',
+          resourceId: id,
+          reason: note,
+          correlationId,
+          occurredAt: now,
+          metadata: { previousState: previous.exception.state, state: 'resolved' },
         });
 
         return updated;

@@ -3,23 +3,27 @@
 Product, architecture and design documentation is the source of truth and lives in
 [`md_docs/`](md_docs/README.md). Start there before changing code.
 
-## Current state: Phase 1 through M7, M8 in progress
+## Current state: Phase 1 complete (through M8)
 
-Authentication and tenancy, shipment/carrier/hub models, the Leaflet + OpenFreeMap map shell,
-map-driven shipment creation, the shipment detail panel with its lifecycle timeline, carrier
-assignment, guarded status transitions and audit records, filtered and viewport-bounded
-shipment queries, and aggregation-backed charts exist. A signed-out visitor sees only the
+Phase 1 is closed. Authentication and tenancy, shipment/carrier/hub models, the Leaflet +
+OpenFreeMap map shell, map-driven shipment creation, the shipment detail panel with its
+lifecycle timeline, carrier assignment, guarded status transitions, audit records, filtered
+and viewport-bounded shipment queries, aggregation-backed charts, and the exception surface
+(acknowledge/resolve with evidence and audit) all exist. A signed-out visitor sees only the
 sign-in screen; the workspace opens after sign-in with an organization membership.
 
 Charts are backed by named aggregation pipelines (`shipmentCountsByStatus`,
 `shipmentThroughputByDay`) and each response reports its range, timezone, mode and freshness.
 
+An `exception` status shipment carries an exception record that an authorized operator can
+acknowledge and resolve with a recorded reason; every command is audited and appears on the
+shipment timeline. Resolving an exception never changes the shipment's lifecycle status.
+
 Real-time delivery is **not** built: there is no WebSocket in this phase, and the workspace
-says so rather than implying pushed updates. Simulation *controls* are deferred to Phase 3,
+says so rather than implying pushed updates. Simulation _controls_ are deferred to Phase 4,
 though shipments already carry a `mode` and live views exclude simulation by default.
 
-M8 (hardening and release gate) is the current milestone: security headers, general rate
-limiting, the cross-tenant authorization matrix and CI hardening.
+Next is Phase 2 (event pipeline and real-time); see `md_docs/docs/ROADMAP.md`.
 
 Operational views default to live data. Simulation shipments only appear when the operator
 selects simulation, and the server can disable simulation entirely with `ALLOW_SIMULATION`
@@ -81,6 +85,11 @@ deliberately before a release review.
   stale writes are rejected with `409`.
 - `POST /api/v1/shipments/:id/assign-carrier` — assigns an organization carrier and records
   the change on the timeline.
+- `POST /api/v1/shipments/:id/exception/acknowledge` — acknowledges the shipment's open
+  exception (`exception.acknowledge`); `409` unless the record is `open`.
+- `POST /api/v1/shipments/:id/exception/resolve` — resolves an open or acknowledged exception
+  with a required reason (`exception.resolve`); does not change the shipment status. Each
+  command writes one tracking event and one audit record.
 
 Shipment mutations write the shipment, its timeline event and the audit record in one MongoDB
 transaction, so a replica-set deployment is required. This repository uses an Atlas development

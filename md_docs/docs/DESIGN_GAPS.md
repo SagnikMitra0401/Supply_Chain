@@ -9,9 +9,11 @@ required by the current phase but is needed for the visual system to hold
 together.
 
 Closed gaps are kept, not deleted — they are the history of what the frontend
-applied. Status format is `**Status:** Closed|Deferred|Open — YYYY-MM-DD — evidence`.
+applied. Status format is
+`**Status:** Closed|Deferred|Open — YYYY-MM-DD — evidence`.
 
 Owner tags:
+
 - `[F]` frontend stream (`frontend/**`, `MAP_UX.md`)
 - `[B]` backend stream (`backend/**`, contracts)
 - `[F+B]` needs a contract change plus UI
@@ -280,6 +282,7 @@ error keeps last good values labelled "last known" plus retry; tested.
 **Status:** Closed — 2026-12-05 — skeleton (`AnalyticsPanel.jsx:107-113`),
 stale note (`:99-103`), last-known on error (`:92-97`), retry control (`:81-88`).
 Caveat: no component test asserts these four states yet — gap 33.
+
 ## 20. `[F]` Charts must not displace the map — P1
 
 The analytics block could push the map out of the first screen at short
@@ -358,23 +361,186 @@ metadata the design system depends on.
 (`backend/test/analytics/analytics-api.test.js:145-185`). Keep this gap open as
 a standing contract check.
 
-## 26. `[F]` Exception surface — P2 (proposal, Phase 1.5)
+## 26. `[F+B]` Exception surface — P0 (building now, Phase 1 close-out)
 
-`PROJECT.md` §4 lists operational exceptions (focus, inspect evidence,
-acknowledge or resolve); the map styles an `exception` status but there is no
-panel, acknowledgement or resolution flow.
+`PROJECT.md` §4 lists operational exceptions: focus the map on the affected shipment,
+inspect evidence/freshness, and acknowledge or resolve with an audit record. Before this
+build the workspace had only presentation and filtering for that status: the status meta
+(`markers.js:5,36`), the exception tone and chip (`styles.css:1204-1205,1228-1229`), the
+filter option (`FilterBar.jsx:5`), the list exception bar (`ShipmentList.jsx:186`), the
+sort priority (`sort.js:6`), the header shortcut and count (`Header.jsx:217-225`) and the
+analytics KPI (`AnalyticsPanel.jsx:79-80`) — no acknowledge, no resolve, no evidence
+record. The command surface and the panel are being added now.
 
-**Done when:** a selected exception shows its evidence, and
-acknowledge/resolve are permission-gated and audited. Do not invent the
-workflow before the backend exposes the commands.
-**Closes:** PROJECT.md §4 (deferred exception workflow).
+The Phase 1.5 deferral recorded on 2026-12-06 is **withdrawn**: this is a Phase 1
+close-out item, not a deferral. Both streams implement against the frozen contract below;
+the integrator closes this gap after verification by editing only the status line.
 
-**Status:** Deferred — 2026-12-06 — formally deferred to **Phase 1.5** pending the backend
-`exception.acknowledge` / `exception.resolve` commands. No `ExceptionPanel` or
-acknowledge/resolve component exists yet (grep of `frontend/src` finds only the status
-string). The permission constants already exist in `backend/src/auth/permissions.js`, but no
-route or store method writes the transition. This is the **only** open `[F]` gap, and it
-does not block Phase 2.
+### §1 Backend contract (frozen — document exactly, do not invent alternatives)
+
+- `POST /api/v1/shipments/:id/exception/acknowledge` — permission
+  `exception.acknowledge` (`backend/src/auth/permissions.js:7`) **and** CSRF. Body:
+  optional `note`, ≤500 characters. Returns `409 EXCEPTION_NOT_OPEN` unless the
+  shipment's exception record state is exactly `open`. Allowed from `open` only;
+  a second acknowledge therefore conflicts rather than silently succeeding.
+- `POST /api/v1/shipments/:id/exception/resolve` — permission `exception.resolve`
+  (`permissions.js:8`) **and** CSRF. Body: `note` **required**, 1..500 characters, stored
+  as `resolutionNote` (the resolution reason). Allowed from `open` or `acknowledged`;
+  returns `409` when the record is already `resolved`. It does **not** change
+  `shipment.status`: resolving an exception is a separate record from the lifecycle
+  status (`shipmentLifecycle.js:4-11`).
+- Shipment resource gains
+  `exception: null | { state: 'open'|'acknowledged'|'resolved', openedAt, openedBy,
+acknowledgedAt, acknowledgedBy, resolvedAt, resolvedBy, resolutionNote }`. `null` on
+  a live shipment with no exception record. Existing resource fields
+  (`backend/src/http/resources/shipments.js:3-16,32-64`) are unchanged; the exception is
+  added by a separate `toException` mapper (`:18-30`) at `:60`.
+- Record lifecycle: entering status `exception` opens a **fresh** record; leaving the
+  `exception` status leaves the current record untouched (it is evidence, not a
+  projection of `status`); re-entering `exception` opens a **new** record with its own
+  `openedAt`/`openedBy`. A shipment can therefore carry a resolved record while its
+  status is `in_transit` or `delivered`.
+- Role matrix, read from the existing matrix (`permissions.js:26-49`): `org_admin` and
+  `ops_manager` acknowledge **and** resolve; `dispatcher` acknowledges only; `viewer`
+  neither. Authorization is enforced server-side; hiding a control is not the control.
+- Tracking events `shipment.exception_acknowledged` and `shipment.exception_resolved`,
+  each appended through the existing event+audit pair (`store/shipments.js:16-55` and
+  `:57-85`) so every command is both on the lifecycle timeline (`FR-SH-06`) and in the
+  audit log (`FR-ID-05`).
+
+### §2 Frontend contract
+
+`frontend/src/map/ExceptionPanel.jsx`, mounted in the detail rail
+(`ShipmentDetail.jsx`, between the Route `</section>` and the `<Timeline>` mount at
+`:279-296`). Full design specification, states, evidence list, labels and permission
+gating: `DESIGN_SYSTEM.md` §9.1. Summary of what a reviewer checks:
+
+- States: absent (null record → renders nothing), `open`, `acknowledged`, `resolved`,
+  loading, error, permission-denied.
+- Acknowledge (optional note) and Resolve (required reason) with an explicit confirmation
+  step before resolve writes; no other status mutation is implied.
+- Dispatcher sees Acknowledge but no Resolve, with a reason sentence; viewer sees neither,
+  with a reason sentence.
+- Keyboard: every control is a native `button`/`input`/`textarea` in DOM order, exact
+  labels above are the accessible names, focus ring is `--border-focus`, `Escape` closes
+  the confirmation.
+- Map context (FR-MAP-03) is inherited from selection, not rebuilt: choosing the shipment
+  in the list or on the map already pans/fits the map to it
+  (`MapView.jsx:324-352`), so both commands are issued while the affected shipment is the
+  focused map entity. The header `exceptions` control narrows the result set to
+  `status=exception` (`App.jsx:584-589`), which is the entry path into the panel. The
+  panel itself does not add a second map control.
+
+Implementation state observed on 2026-12-06 (cite these; do not assume): backend route
+pair mounted with `requirePermission` + `requireCsrf`
+(`backend/src/http/routes/shipments.js:162-187,189-214`), record shape and input parsers
+(`backend/src/domain/exceptions.js:3-40`), fresh record opened on entering `exception`
+(`backend/src/store/shipments.js:229-242`), compare-and-set acknowledge on
+`'exception.state': 'open'` (`:288-302`) and resolve on `$in: ['open','acknowledged']`
+(`:347-365`), event+audit writes (`:304-322`, `:367-385`), resource mapper
+(`backend/src/http/resources/shipments.js:18-30,60`), `409 EXCEPTION_NOT_OPEN`
+(`backend/src/http/routes/shipments.js:242-248`). Frontend: `ExceptionPanel.jsx` mounted
+between Route and Timeline (`ShipmentDetail.jsx:281-296`), role sets
+`EXCEPTION_ACKNOWLEDGE_ROLES` / `EXCEPTION_RESOLVE_ROLES` (`App.jsx:60-61,133-138`),
+clients calls (`App.jsx`, `client.js`). Both suites encode these criteria:
+`backend/test/shipments/exception-surface.test.js` (**16** sub-tests: fresh record,
+acknowledge, second-acknowledge 409, concurrent acknowledge, resolve from open and
+acknowledged, missing note, double resolve, leave/re-enter, viewer/dispatcher gating,
+cross-tenant, resource shape) and `frontend/test/components/exceptionPanel.test.jsx`
+(**20** cases including the confirmation step, Escape, focus move, permission sentences and
+the raw-id ban) plus `shipmentDetailException.test.jsx` (**2** placement cases). All were
+run by the integrator and pass; see the status line.
+
+### §3 Acceptance criteria
+
+Backend:
+
+1. `POST /:id/exception/acknowledge` without `exception.acknowledge` is 403; without the
+   CSRF token it is rejected; with both it returns the updated shipment whose
+   `exception.state` is `acknowledged`.
+2. Acknowledge on an `acknowledged` or `resolved` record returns `409 EXCEPTION_NOT_OPEN`
+   with that exact code, and the record is unchanged.
+3. `POST /:id/exception/resolve` from `open` and from `acknowledged` succeeds and sets
+   `state: 'resolved'`, `resolvedAt`, `resolvedBy`, `resolutionNote`.
+4. Resolve with a missing, empty or >500-character note is a 4xx validation error, not a
+   500 and not a partial write; resolve on an already `resolved` record is `409`.
+5. Neither command changes `shipment.status` or `deliveredAt`.
+6. Concurrency: two simultaneous acknowledges from `open` produce exactly one success and
+   one `409 EXCEPTION_NOT_OPEN` (compare-and-set on the record state, inside the existing
+   transaction); likewise two simultaneous resolves cannot both win, and an acknowledge
+   racing a resolve cannot produce an inconsistent record.
+7. A shipment that leaves `exception` keeps its record readable through
+   `GET /api/v1/shipments/:id`; re-entering `exception` produces a new `openedAt`.
+8. Each successful command appends one tracking event (`shipment.exception_acknowledged`
+   / `shipment.exception_resolved`) and one audit entry, visible in
+   `GET /:id/events` and `GET /:id/audit`; the resolve audit reason holds the note.
+9. Cross-tenant: another organization's shipment id returns 404 for both commands.
+10. The existing `shipment.status_changed` path still works and does not overwrite an
+    open or resolved exception record.
+
+Frontend:
+
+11. On a shipment with `exception: null`, the panel renders no heading and no empty frame.
+12. `open` shows state, opened timestamp, duration from `openedAt`, and the context line;
+    `acknowledged` adds by/when; `resolved` shows by/when and the note with no actions.
+13. Loading disables both actions; a failed command renders one `role="alert"` inline
+    error; a `409` refetches the shipment and re-renders from the server state rather
+    than guessing.
+14. `dispatcher` sees Acknowledge and no Resolve, with the "resolution requires an
+    operations manager" sentence; `viewer` sees no Acknowledge/Resolve and the
+    inspection-only sentence; `org_admin` and `ops_manager` see both. No raw actor
+    id/ObjectId is rendered — actors use the operator/system vocabulary.
+15. `Resolve exception` opens a confirmation (`Confirm resolve` / `Keep exception open`)
+    rather than writing on the first click; the required reason gates `Confirm resolve`;
+    confirm and cancel are reachable by Tab and the confirmation closes on `Escape`.
+16. The panel carries the one-line context (current status, last-known position, source,
+    freshness) without repeating carrier, ETA or timestamps from Overview.
+17. Panel styling uses only §3/§4/§5 tokens; no raw colour, literal font size, or
+    off-scale spacing is introduced, and the one-line context renders at
+    `--text-secondary` or above, never `--text-tertiary`.
+18. No orphan CSS: every `.exception*` class in `styles.css` has a JSX consumer
+    (DESIGN_SYSTEM §2 rule 18), and the panel adds no dead rule.
+
+**Closes:** FR-MAP-03 (exception handling with explicit map context), FR-SH-06 (the
+acknowledge/resolve events appear in the chronology with time, source and actor),
+NFR-ACC-01 (keyboard and permission-gated actions), FR-ID-05 (audited), and
+`PROJECT.md` §4 (exceptions: focus, inspect evidence, acknowledge or resolve).
+FR-MAP-05's exception filter is already delivered by gap 34 (`status=exception` plus the
+header shortcut) and is not re-claimed here.
+
+**Resolution notes (2026-12-06, integrator).** All points raised by the Design stream's
+review are now fixed and verified; nothing is deferred:
+
+- Confirmation step: `Resolve exception` opens an in-place confirm (`Confirm resolve` /
+  `Keep exception open`), never writing on first click; `Escape` cancels and focus moves to
+  the required reason field when it opens (`ExceptionPanel.jsx`). Covered by
+  `exceptionPanel.test.jsx` ("does not write on the first click", "closes the confirmation
+  on Escape", "moves focus to the required reason").
+- Refetch on `409 EXCEPTION_NOT_OPEN`: `applyMutation` now re-reads the shipment via
+  `getShipment` and re-renders from server state (`App.jsx`); covered by
+  `client.test.js` (`getShipment` normalizes places) and the browser 409 test.
+- Context line: dedicated `.exception__context` at `--text-secondary` (6.75:1), not
+  `--text-tertiary`; the old `.detail__note` reuse is gone.
+- Orphan `.exception__actions` rule removed; every `.exception*` class has a JSX consumer.
+- Actor fields render the operator/system vocabulary, never a raw id; covered by the
+  "never leaks a raw actor id" test.
+- Test counts (observed, not claimed): `exception-surface.test.js` **16** sub-tests,
+  `exceptionPanel.test.jsx` **20** `it` cases, `shipmentDetailException.test.jsx` **2**.
+
+**Status:** Closed — 2026-12-06 — verified end to end on `supply_chain_e2e_test`.
+Backend: `backend/src/domain/exceptions.js`, `store/shipments.js` (`acknowledgeException`,
+`resolveException`, transactional `transition` opener), `http/routes/shipments.js`
+(`/exception/acknowledge`, `/exception/resolve`), `http/resources/shipments.js` (`exception`
+block). Frontend: `frontend/src/map/ExceptionPanel.jsx` (evidence, confirm-gated resolve
+with `Escape`, permission reason sentences, operator/system actor vocabulary),
+`map/exceptions.js` (closed-span age reads `was open …`), `map/timeline.js`
+(`Exception acknowledged` / `Exception resolved` on the timeline and audit), `App.jsx`
+(role-derived booleans, 409 refetch) and `api/client.js` (both commands plus
+`getShipment`). Evidence: backend `npm test` **217 passed, 0 failed, 0 skipped** (16 in the
+dedicated exception suite); frontend `npm test` **239 passed** across 32 files; lint,
+`format:check` and `vite build` green in both packages; Playwright suite **25 passed**
+(3 exception assertions, the 21 existing specs and the screenshot capture). Acceptance
+criteria 1–18 are covered by the two dedicated suites and the browser spec.
 
 ## 27. `[F]` `aria-sort` duplicated on the header cell **and** the button — P0
 
@@ -504,6 +670,7 @@ Status, carrier, mode and updated-window exist. Exception is already provided by
 two halves that must land together:
 
 **Backend contract (agreed):**
+
 - A `freshness` query parameter on `GET /api/v1/shipments` and
   `GET /api/v1/map/shipments`. Implemented accepted values are
   `fresh | aging | stale | unknown`, derived from `locationObservedAt` against
@@ -519,6 +686,7 @@ two halves that must land together:
   added.
 
 **Frontend control:**
+
 - A freshness `select` in `FilterBar.jsx` offering `Any freshness`, the three
   age classes, and `No location` (`unknown`), sending the backend parameter and
   counting as an active filter.
@@ -625,23 +793,26 @@ so no CSS is uniquely orphaned.
 ## Summary
 
 Counts as of 2026-12-06, counted from the per-gap `**Status:**` lines (not
-carried over from an earlier total). Three states are possible:
-**Closed**, **Deferred** (accepted out of the current phase with an owner and
-target), and **Open** (a real outstanding item).
+carried over from an earlier total). Two states are current:
+**Closed** and **Open** (a real outstanding item). No gap is Deferred or in progress.
 
-| Tag | Total | Closed | Deferred | Open |
-|---|---|---|---|---|
-| `[F]` | 33 | 32 | 1 | 0 |
-| `[B]` | 1 | 0 | 0 | 1 |
-| `[F+B]` | 4 | 4 | 0 | 0 |
-| **Total** | **38** | **36** | **1** | **1** |
+| Tag       | Total  | Closed | Deferred | Open  |
+| --------- | ------ | ------ | -------- | ----- |
+| `[F]`     | 32     | 32     | 0        | 0     |
+| `[B]`     | 1      | 0      | 0        | 1     |
+| `[F+B]`   | 5      | 5      | 0        | 0     |
+| **Total** | **38** | **37** | **0**    | **1** |
 
-P0 gaps: 1, 2, 3, 8, 13, 14, 17, 24, 27, 36. All P0 gaps are closed.
+P0 gaps: 1, 2, 3, 8, 13, 14, 17, 24, 26, 27, 36. **All P0 gaps are closed**, including
+gap 26, which was re-tagged from P2 to P0 when the owner chose to build it rather than
+defer it, because it then blocked the Phase 1 exit.
 
-- **Deferred `[F]`**: 26 (exception surface) — formally deferred to Phase 1.5; it needs
-  backend `exception.acknowledge`/`exception.resolve` commands before the UI can exist.
+- **Closed `[F+B]`**: 26 (exception surface) — built, verified and closed; the Phase 1.5
+  deferral is withdrawn. See the evidence line on gap 26.
 - **Open `[B]`**: 25 (standing analytics-contract guard) — a guard, not a defect.
 
-There is **no open `[F]` or `[F+B]` defect**. The previous revision of this summary wrongly
-still listed gaps 28, 29, 30, 32, 33, 34, 36, 37 and 38 as open; each was closed on review
-on 2026-12-06 and their `Status` lines above are authoritative.
+There is **no open `[F]` or `[F+B]` defect and no Deferred entry**. The only Open item is
+gap 25, which is a standing contract check by design and does not block Phase 1. The
+previous revision of this summary wrongly still listed gaps 28, 29, 30, 32, 33, 34, 36, 37
+and 38 as open; each was closed on review on 2026-12-06 and their `Status` lines above are
+authoritative.

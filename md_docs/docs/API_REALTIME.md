@@ -111,6 +111,8 @@ Shipments (`/api/v1/shipments`):
 - `POST /shipments/:shipmentId/status` — guarded lifecycle transition (`shipment.update` + CSRF; `409` on invalid/stale transition)
 - `POST /shipments/:shipmentId/notes` — appends operational note (`shipment.update` + CSRF; records `shipment.note_added` event and audit log)
 - `POST /shipments/:shipmentId/assign-carrier` — assigns/changes organization carrier (`shipment.assignCarrier` + CSRF)
+- `POST /shipments/:shipmentId/exception/acknowledge` — acknowledges the open exception (`exception.acknowledge` + CSRF; `409 EXCEPTION_NOT_OPEN` when there is no open exception)
+- `POST /shipments/:shipmentId/exception/resolve` — resolves an open or acknowledged exception with a required note (`exception.resolve` + CSRF; `409 EXCEPTION_NOT_OPEN` when already resolved)
 - `GET /shipments/:shipmentId/events` — chronological tracking timeline (`shipment.read`)
 - `GET /shipments/:shipmentId/audit` — shipment audit trail (`audit.read`)
 
@@ -207,6 +209,47 @@ accepts a client-supplied absolute stock count; stock changes only through a mov
   `SIMULATION_DISABLED` and persists nothing.
 - Reads default to `live`. `mode=simulation` must be requested explicitly; the analytics endpoints
   already behave this way.
+
+### Shipment exception resource
+
+Every shipment resource carries an `exception` block, `null` until a status transition moves the
+shipment into `exception`:
+
+```json
+{
+  "exception": {
+    "state": "acknowledged",
+    "openedAt": "2026-12-06T09:00:00.000Z",
+    "openedBy": "65f1…",
+    "acknowledgedAt": "2026-12-06T09:15:00.000Z",
+    "acknowledgedBy": "65f1…",
+    "resolvedAt": null,
+    "resolvedBy": null,
+    "resolutionNote": null
+  }
+}
+```
+
+`state` is `open`, `acknowledged` or `resolved`; timestamps are ISO 8601 and every actor id is a
+string or `null`. The block is operational evidence about the exception handling — it is not a stock
+or status authority, and resolving an exception does not advance the shipment's `status`. The
+operator still moves the lifecycle through `POST /shipments/:shipmentId/status`.
+
+Command rules:
+
+- `POST /shipments/:shipmentId/exception/acknowledge` takes `{ note? }` (optional, ≤500
+  characters) and moves `open` → `acknowledged`, recording `shipment.exception_acknowledged` as a
+  tracking event and an audit record. Any other state is `409 EXCEPTION_NOT_OPEN`.
+- `POST /shipments/:shipmentId/exception/resolve` takes `{ note }` (required, 1..500 characters),
+  moves `open` or `acknowledged` → `resolved`, stores the note as `resolutionNote`, and records
+  `shipment.exception_resolved` as a tracking event and an audit record. An already resolved
+  exception is `409 EXCEPTION_NOT_OPEN`.
+- Both routes use organization-scoped lookup: an unknown or foreign-tenant shipment is `404
+  SHIPMENT_NOT_FOUND`, and a role without the permission is `403 PERMISSION_DENIED`. Viewers hold
+  neither permission; a dispatcher may acknowledge but not resolve; `ops_manager` and `org_admin`
+  hold both.
+- Both are conditional writes inside a transaction, so two concurrent acknowledges cannot both
+  succeed; the loser receives `409 SHIPMENT_CHANGED`.
 
 ### Tracking event resource
 

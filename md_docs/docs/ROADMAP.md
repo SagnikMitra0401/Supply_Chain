@@ -23,9 +23,9 @@ Exit: clean local start, build and test commands; no secrets committed.
 ## Phase 1 — Map-first MVP
 
 Decisions: ADR 0007 (tile provider), 0008 (session transport), 0009 (membership and roles),
-0010 (reference uniqueness). **Functional scope delivered; not formally closed** — see the
-exit criteria and remaining items below. Fulfillment work re-numbers the later phases; the
-decisions that shape it are ADRs 0011–0015.
+0010 (reference uniqueness). **Phase 1 is closed as of 2026-12-06** — see the exit criteria
+below. Fulfillment work re-numbers the later phases; the decisions that shape it are
+ADRs 0011–0015.
 
 Work the milestones in order. Each one ends with lint, tests, formatting and a report of what
 passes, what does not and what remains.
@@ -57,10 +57,10 @@ passes, what does not and what remains.
   limits, CSRF and Origin checks, security headers, session revocation, dependency and secret
   scans in CI, and CI integration tests against a disposable MongoDB replica set.
   (implemented: security headers, general and login rate limits, org-switch audit, tenant matrix,
-  dependency vulnerability scan, secret scan, and the freshness-filter contract; the remaining
-  Phase 1 gap is the deferred exception surface, see below.)
+  dependency vulnerability scan, secret scan, the freshness-filter contract, and the exception
+  surface; no Phase 1 gap remains.)
 
-Exit (must hold before Phase 1 closes; **Phase 1 is not complete yet**):
+Exit (met on 2026-12-06; **Phase 1 closes with this batch**):
 
 - An operator can create, inspect and manage sample shipments with map context, and map and list
   selection agree under filtering.
@@ -77,16 +77,19 @@ Exit (must hold before Phase 1 closes; **Phase 1 is not complete yet**):
 - Lint, tests, formatting and build pass; no secret appears in built frontend assets; CI runs
   without Atlas credentials.
 - The design gaps in [`DESIGN_GAPS.md`](DESIGN_GAPS.md) are closed or explicitly deferred.
-  As of 2026-12-06 the only open entries are **26** (the exception surface — a Phase 1.5
-  proposal that needs backend acknowledge/resolve commands) and **25** (a standing
-  analytics-contract guard, not a defect). No other `[F]` or `[F+B]` defect remains open.
+  As of 2026-12-06 every `[F]` and `[F+B]` gap is **closed**, including gap 26 (the exception
+  surface, built rather than deferred), and the only Open entry is **25**, a standing
+  analytics-contract guard that is not a defect.
 
-**Phase 1 close-out requires one of:**
-- implementing gap 26 (exception acknowledge/resolve), or
-- recording a formal deferral of gap 26 to Phase 1.5 with owner and criteria.
-
-Until then, Phase 1 is **not** closed, and Phase 2 work may proceed in parallel because the
-event pipeline does not depend on the exception surface.
+**Phase 1 close-out (2026-12-06).** Gap 26 was implemented rather than deferred: the exception
+surface now has backend `exception.acknowledge` / `exception.resolve` commands (permission-gated,
+CSRF-protected, audited, with a tracking event each) and a detail-rail panel that shows the
+evidence and records acknowledgement and resolution with a required reason. Evidence: backend
+`npm test` 217 passed, frontend `npm test` 239 passed across 32 files, lint/format/build green in
+both packages, and the browser suite 25 passed (3 new exception assertions plus the 21 existing
+specs and the screenshot capture). Both Phase 1 close-out options in the prior plan are satisfied
+by the first option; the Phase 1.5 deferral is withdrawn. Phase 2 may now start from a closed
+Phase 1.
 
 Deferred: real-time delivery (Phase 2), simulation scenario controls and route/hand-off
 visualisation (Phase 4), routing and geocoding providers, and carrier/GPS ingestion. The

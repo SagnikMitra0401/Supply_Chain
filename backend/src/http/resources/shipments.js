@@ -11,6 +11,24 @@ function toPlace(place) {
   return { label: place.label ?? null, point: place.point };
 }
 
+function toIdOrNull(value) {
+  return value ? String(value) : null;
+}
+
+function toException(exception) {
+  if (!exception) return null;
+  return {
+    state: exception.state,
+    openedAt: isoOrNull(exception.openedAt),
+    openedBy: toIdOrNull(exception.openedBy),
+    acknowledgedAt: isoOrNull(exception.acknowledgedAt),
+    acknowledgedBy: toIdOrNull(exception.acknowledgedBy),
+    resolvedAt: isoOrNull(exception.resolvedAt),
+    resolvedBy: toIdOrNull(exception.resolvedBy),
+    resolutionNote: exception.resolutionNote ?? null,
+  };
+}
+
 export function toShipmentResource(shipment) {
   return {
     id: String(shipment._id),
@@ -39,6 +57,7 @@ export function toShipmentResource(shipment) {
         : null,
     expectedDeliveryAt: isoOrNull(shipment.expectedDeliveryAt),
     deliveredAt: isoOrNull(shipment.deliveredAt),
+    exception: toException(shipment.exception),
     createdAt: isoOrNull(shipment.createdAt),
     updatedAt: isoOrNull(shipment.updatedAt),
   };

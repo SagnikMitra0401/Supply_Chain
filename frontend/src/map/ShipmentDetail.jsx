@@ -10,6 +10,7 @@ import { coordinateLabel, distanceKm } from './createDraft.js';
 import { formatUpdatedFull } from './listFormat.js';
 import AuditTrail from './AuditTrail.jsx';
 import Timeline from './Timeline.jsx';
+import ExceptionPanel from './ExceptionPanel.jsx';
 
 const EMPTY_AUDIT = { entries: [], loading: false, error: null };
 
@@ -36,11 +37,16 @@ export default function ShipmentDetail({
   carriersError = null,
   carrierAdmin = null,
   canUpdate = false,
+  canAcknowledgeException = false,
+  canResolveException = false,
   busy = false,
   error = null,
+  exceptionError = null,
   onStatusChange,
   onAssignCarrier,
   onAddNote,
+  onAcknowledgeException,
+  onResolveException,
   onClear,
 }) {
   const [note, setNote] = useState('');
@@ -271,6 +277,17 @@ export default function ShipmentDetail({
               : 'No route geometry is recorded for this shipment. The map shows a dashed endpoint connector, not a driven route. Progress is not reported by this data source.'}
           </p>
         </section>
+
+        <ExceptionPanel
+          key={shipmentId}
+          shipment={shipment}
+          canAcknowledge={canAcknowledgeException}
+          canResolve={canResolveException}
+          busy={busy}
+          error={exceptionError}
+          onAcknowledge={onAcknowledgeException}
+          onResolve={onResolveException}
+        />
 
         <Timeline
           events={events}

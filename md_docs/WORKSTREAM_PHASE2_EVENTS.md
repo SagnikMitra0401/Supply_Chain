@@ -9,9 +9,8 @@ Operating plan for the parallel streams that build **Phase 2** of
 conflict, `AGENT_RULES.md` wins. Decisions come from **ADR 0011–0015**; where this plan
 and an ADR disagree, the ADR wins and this plan is corrected.
 
-Phase 1's functional scope is delivered but it is **not formally closed** (gap 26 is
-deferred to Phase 1.5). Phase 2 may proceed in parallel because the event pipeline does not
-depend on the exception surface. `WORKSTREAM.md` and `WORKSTREAM_PHASE2.md` are historical.
+Phase 1 is **closed** (gap 26 was built, not deferred). Phase 2 may proceed because the
+event pipeline does not depend on the exception surface. `WORKSTREAM.md` and `WORKSTREAM_PHASE2.md` are historical.
 This plan covers only the event pipeline and the minimum scaffolding the fulfillment phase
 behind it will need.
 
@@ -25,21 +24,21 @@ stock change is **an append-only movement** (ADR 0011). If Phase 2 is built arou
 **Therefore the pipeline is built once, against the full vocabulary in
 [`EVENT_PIPELINE.md`](docs/EVENT_PIPELINE.md) §1a**, including order, inventory, return,
 replenishment, production and capacity events — even though only the shipment events have a
-producer at the end of this phase. Unknown event types must be *rejected by validation*, not
+producer at the end of this phase. Unknown event types must be _rejected by validation_, not
 silently accepted.
 
 ## 1. Verified starting point (checked 2026-12-06, not assumed)
 
-| Fact | State |
-|---|---|
-| Backend dependencies | `argon2, cors, express, mongodb` — **no Redis, no BullMQ, no Socket.IO** |
-| Worker entry point | **Does not exist** (`backend/src/` has `api.js` only) |
-| `outbox` collection | **Not created or indexed** (`db/indexes.js` has no outbox index) |
-| Event writing | Synchronous inside a transaction: `store/shipments.js` → `appendEvent()` writes `trackingEvents` with `schemaVersion: 1`, real `receivedAt`, no outbox record |
-| Realtime | **None.** Frontend polls every 15 s (`App.jsx:53 POLL_INTERVAL_MS`) and the header says "poll 15s" |
-| Redis config | **No `REDIS_URL` anywhere**; `config/env.js` has no Redis settings |
-| CI | MongoDB service only; **no Redis service** |
-| Deployment | No `render.yaml` / `vercel.json`; worker deployment is undocumented |
+| Fact                 | State                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend dependencies | `argon2, cors, express, mongodb` — **no Redis, no BullMQ, no Socket.IO**                                                                                      |
+| Worker entry point   | **Does not exist** (`backend/src/` has `api.js` only)                                                                                                         |
+| `outbox` collection  | **Not created or indexed** (`db/indexes.js` has no outbox index)                                                                                              |
+| Event writing        | Synchronous inside a transaction: `store/shipments.js` → `appendEvent()` writes `trackingEvents` with `schemaVersion: 1`, real `receivedAt`, no outbox record |
+| Realtime             | **None.** Frontend polls every 15 s (`App.jsx:53 POLL_INTERVAL_MS`) and the header says "poll 15s"                                                            |
+| Redis config         | **No `REDIS_URL` anywhere**; `config/env.js` has no Redis settings                                                                                            |
+| CI                   | MongoDB service only; **no Redis service**                                                                                                                    |
+| Deployment           | No `render.yaml` / `vercel.json`; worker deployment is undocumented                                                                                           |
 
 So Phase 2 is a genuine build, not a wiring job. The plan below is ordered so that each
 batch is independently mergeable and leaves the system working.
@@ -58,7 +57,7 @@ ADRs before the code that depends on them:
    `DEPLOYMENT.md`. No paid service without approval (`AGENT_RULES.md` §9).
 3. **Operator writes: sync or async?** — today they are synchronous and transactional.
    Phase 2 must decide whether operator mutations become outbox-driven or stay synchronous
-   *and also* enqueue a notification. ADR 0003 constrains the answer but not the migration
+   _and also_ enqueue a notification. ADR 0003 constrains the answer but not the migration
    path. Record as **the following ADR (currently 0017)**.
 4. **Outbox relay host** — same process as the API (simplest, no extra service) or a
    separate worker entry. This determines whether a `backend/src/worker.js` is needed now
@@ -66,12 +65,12 @@ ADRs before the code that depends on them:
 
 ## 3. Streams and file ownership
 
-| Stream | Owns (may edit) | Must not edit |
-|---|---|---|
-| **Backend A** | `backend/src/{events,store,db,http}/**`, `backend/test/**`, `backend/src/config/**` | `frontend/**`, `md_docs/docs/DESIGN_*.md`, `PROJECT.md`, `ROADMAP.md` |
-| **Backend B (infra)** | `docker-compose.yml`, `.github/workflows/**`, `backend/src/worker.js` (new), `md_docs/docs/{DEPLOYMENT,TESTING}.md` | anything under `backend/src/events/**` (owned by Backend A) |
-| **Frontend** | `frontend/**` | `backend/**`, `md_docs/**` except `MAP_UX.md` |
-| **Integrator** | `README.md`, `md_docs/**` index + roadmap + ADRs, all `git` | — |
+| Stream                | Owns (may edit)                                                                                                     | Must not edit                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| **Backend A**         | `backend/src/{events,store,db,http}/**`, `backend/test/**`, `backend/src/config/**`                                 | `frontend/**`, `md_docs/docs/DESIGN_*.md`, `PROJECT.md`, `ROADMAP.md` |
+| **Backend B (infra)** | `docker-compose.yml`, `.github/workflows/**`, `backend/src/worker.js` (new), `md_docs/docs/{DEPLOYMENT,TESTING}.md` | anything under `backend/src/events/**` (owned by Backend A)           |
+| **Frontend**          | `frontend/**`                                                                                                       | `backend/**`, `md_docs/**` except `MAP_UX.md`                         |
+| **Integrator**        | `README.md`, `md_docs/**` index + roadmap + ADRs, all `git`                                                         | —                                                                     |
 
 Backend A and Backend B touch disjoint files. They may run in parallel **only** after the
 event envelope shape (Batch A1) is agreed, because B depends on it for the worker.

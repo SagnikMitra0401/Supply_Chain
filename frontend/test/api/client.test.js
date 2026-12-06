@@ -1,11 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import {
+  acknowledgeShipmentException,
   checkReadiness,
   createShipment,
   errorMessage,
+  getShipment,
   listHubs,
   listShipments,
   normalizeHub,
+  resolveShipmentException,
   signIn,
   switchOrganization,
 } from '../../src/api/client.js';
@@ -198,4 +201,130 @@ test('listHubs filters out unplottable hubs instead of fabricating a point', asy
 
   const result = await listHubs();
   expect(result.body.hubs.map((hub) => hub.id)).toEqual(['a']);
+});
+
+function exceptionResource(overrides = {}) {
+  return {
+    id: 'shp-1',
+    reference: 'LIVE-1',
+    origin: null,
+    destination: null,
+    currentLocation: null,
+    exception: {
+      state: 'acknowledged',
+      openedAt: '2026-12-04T10:00:00.000Z',
+      openedBy: 'user-1',
+      acknowledgedAt: '2026-12-04T11:00:00.000Z',
+      acknowledgedBy: 'user-2',
+      resolvedAt: null,
+      resolvedBy: null,
+      resolutionNote: null,
+    },
+    ...overrides,
+  };
+}
+
+test('acknowledge omits the note when blank and normalizes the response', async () => {
+  const calls = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url, options = {}) => {
+      calls.push({ url, options });
+      return jsonResponse(200, exceptionResource());
+    }),
+  );
+
+  const response = await acknowledgeShipmentException('shp-1', '   ');
+
+  expect(calls.at(-1).url).toBe('/api/v1/shipments/shp-1/exception/acknowledge');
+  expect(calls.at(-1).options.method).toBe('POST');
+  expect(JSON.parse(calls.at(-1).options.body)).toEqual({});
+  expect(response.body.exception.openedAt).toBe('2026-12-04T10:00:00.000Z');
+  expect(response.body.exception.acknowledgedAt).toBe('2026-12-04T11:00:00.000Z');
+});
+
+test('acknowledge sends a trimmed note', async () => {
+  let body;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url, options = {}) => {
+      body = JSON.parse(options.body);
+      return jsonResponse(200, exceptionResource());
+    }),
+  );
+
+  await acknowledgeShipmentException('shp-1', '  Calling the carrier  ');
+  expect(body).toEqual({ note: 'Calling the carrier' });
+});
+
+test('resolve always sends the note and keeps exception dates as returned', async () => {
+  const calls = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url, options = {}) => {
+      calls.push({ url, options });
+      return jsonResponse(
+        200,
+        exceptionResource({
+          exception: {
+            state: 'resolved',
+            openedAt: '2026-12-04T10:00:00.000Z',
+            openedBy: 'user-1',
+            acknowledgedAt: '2026-12-04T11:00:00.000Z',
+            acknowledgedBy: 'user-2',
+            resolvedAt: '2026-12-04T12:00:00.000Z',
+            resolvedBy: 'user-3',
+            resolutionNote: 'Route re-planned.',
+          },
+        }),
+      );
+    }),
+  );
+
+  const result = await resolveShipmentException('shp-1', 'Route re-planned.');
+
+  expect(calls.at(-1).url).toBe('/api/v1/shipments/shp-1/exception/resolve');
+  expect(calls.at(-1).options.method).toBe('POST');
+  expect(JSON.parse(calls.at(-1).options.body)).toEqual({ note: 'Route re-planned.' });
+  expect(result.body.exception.state).toBe('resolved');
+  expect(result.body.exception.resolvedAt).toBe('2026-12-04T12:00:00.000Z');
+  expect(result.body.exception.resolutionNote).toBe('Route re-planned.');
+});
+
+test('a 409 EXCEPTION_NOT_OPEN becomes a specific reload message', () => {
+  expect(
+    errorMessage({
+      status: 409,
+      body: {
+        error: {
+          code: 'EXCEPTION_NOT_OPEN',
+          message: 'The exception is not open.',
+        },
+      },
+    }),
+  ).toMatch(/already acknowledged or resolved.*Reload the shipment/);
+});
+
+test('getShipment reads one shipment and normalizes its places', async () => {
+  let url;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (requestUrl) => {
+      url = requestUrl;
+      return jsonResponse(200, {
+        id: 'shp-9',
+        reference: 'LIVE-9',
+        origin: { label: null, point: { type: 'Point', coordinates: [88.1, 22.2] } },
+        destination: null,
+        currentLocation: null,
+        exception: null,
+      });
+    }),
+  );
+
+  const response = await getShipment('shp-9');
+
+  expect(url).toBe('/api/v1/shipments/shp-9');
+  expect(response.body.origin.point).toEqual([88.1, 22.2]);
+  expect(response.body.exception).toBe(null);
 });

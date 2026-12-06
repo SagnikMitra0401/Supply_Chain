@@ -5,6 +5,7 @@ import { requireCsrf } from '../../auth/csrf.js';
 import { HttpError } from '../../auth/httpError.js';
 import { PERMISSIONS } from '../../auth/permissions.js';
 import { canTransition, parseStatusChange } from '../../domain/shipmentLifecycle.js';
+import { parseAcknowledgeInput, parseResolveInput } from '../../domain/exceptions.js';
 import { parseShipmentFilters } from '../../domain/shipmentFilters.js';
 import { assertModeAllowed } from '../../domain/simulationPolicy.js';
 import { parseOptionalText, parseRequiredId, parseText } from '../../domain/validation.js';
@@ -158,6 +159,60 @@ export function createShipmentsRouter({ config, db, rateLimit }) {
     },
   );
 
+  router.post(
+    '/:shipmentId/exception/acknowledge',
+    requirePermission(PERMISSIONS.EXCEPTION_ACKNOWLEDGE),
+    requireCsrf(config),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+      const input = parseAcknowledgeInput(req.body);
+
+      if (shipment.exception?.state !== 'open') {
+        throw exceptionNotOpen();
+      }
+
+      const updated = await shipments.acknowledgeException({
+        organizationId,
+        shipmentId: shipment._id,
+        note: input.note,
+        actorId: req.auth.user._id,
+        correlationId: req.requestId,
+      });
+
+      if (!updated) throw changedMeanwhile();
+
+      res.json(toShipmentResource(updated));
+    },
+  );
+
+  router.post(
+    '/:shipmentId/exception/resolve',
+    requirePermission(PERMISSIONS.EXCEPTION_RESOLVE),
+    requireCsrf(config),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
+      const input = parseResolveInput(req.body);
+
+      if (shipment.exception?.state !== 'open' && shipment.exception?.state !== 'acknowledged') {
+        throw exceptionNotOpen();
+      }
+
+      const updated = await shipments.resolveException({
+        organizationId,
+        shipmentId: shipment._id,
+        note: input.note,
+        actorId: req.auth.user._id,
+        correlationId: req.requestId,
+      });
+
+      if (!updated) throw changedMeanwhile();
+
+      res.json(toShipmentResource(updated));
+    },
+  );
+
   router.get('/:shipmentId', requirePermission(PERMISSIONS.SHIPMENT_READ), async (req, res) => {
     const organizationId = activeOrganizationId(req);
     const shipment = await findOrFail({ organizationId, shipmentId: req.params.shipmentId });
@@ -181,5 +236,13 @@ function changedMeanwhile() {
     409,
     'SHIPMENT_CHANGED',
     'The shipment changed before this update was applied. Reload it and try again.',
+  );
+}
+
+function exceptionNotOpen() {
+  return new HttpError(
+    409,
+    'EXCEPTION_NOT_OPEN',
+    'This exception was already acknowledged or resolved. Reload the shipment.',
   );
 }

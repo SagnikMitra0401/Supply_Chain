@@ -10,6 +10,10 @@ import {
 test('describes lifecycle events in operator language', () => {
   expect(eventSummary({ eventType: 'shipment.created' })).toBe('Shipment created');
   expect(eventSummary({ eventType: 'shipment.carrier_assigned' })).toBe('Carrier assigned');
+  expect(eventSummary({ eventType: 'shipment.exception_acknowledged' })).toBe(
+    'Exception acknowledged',
+  );
+  expect(eventSummary({ eventType: 'shipment.exception_resolved' })).toBe('Exception resolved');
   expect(
     eventSummary({
       eventType: 'shipment.status_changed',
@@ -42,6 +46,10 @@ test('summarizes audit records', () => {
   expect(auditSummary({ action: 'shipment.created' })).toBe('Shipment created');
   expect(auditSummary({ action: 'shipment.status_changed' })).toBe('Status change recorded');
   expect(auditSummary({ action: 'shipment.carrier_assigned' })).toBe('Carrier assignment recorded');
+  expect(auditSummary({ action: 'shipment.exception_acknowledged' })).toBe(
+    'Exception acknowledged',
+  );
+  expect(auditSummary({ action: 'shipment.exception_resolved' })).toBe('Exception resolved');
   expect(auditSummary({ action: 'shipment.replanned' })).toBe('Operational change recorded');
   expect(auditSummary(null)).toBe('Audit record');
 });

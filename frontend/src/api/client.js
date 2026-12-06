@@ -48,6 +48,10 @@ async function request(path, { method = 'GET', body } = {}) {
   }
 }
 
+const ERROR_CODE_MESSAGES = Object.freeze({
+  EXCEPTION_NOT_OPEN: 'This exception was already acknowledged or resolved. Reload the shipment.',
+});
+
 export function errorMessage(result) {
   if (!result) return 'The request could not be completed.';
   if (result.networkError === 'timeout') {
@@ -55,6 +59,10 @@ export function errorMessage(result) {
   }
   if (result.networkError) return 'The API could not be reached from this browser.';
   if (isRateLimited(result)) return rateLimitMessage(result);
+
+  const code = result.body?.error?.code;
+  if (code && ERROR_CODE_MESSAGES[code]) return ERROR_CODE_MESSAGES[code];
+
   return result.body?.error?.message ?? 'The request could not be completed.';
 }
 
@@ -223,6 +231,13 @@ export async function listShipmentEvents(shipmentId) {
   return request(`/api/v1/shipments/${encodeURIComponent(shipmentId)}/events`);
 }
 
+export async function getShipment(shipmentId) {
+  const result = await request(`/api/v1/shipments/${encodeURIComponent(shipmentId)}`);
+  if (!result.ok) return result;
+
+  return { ...result, body: normalizeShipment(result.body) };
+}
+
 function changeBody(note) {
   const text = typeof note === 'string' ? note.trim() : '';
   return text ? { note: text } : {};
@@ -252,6 +267,26 @@ export async function assignShipmentCarrier(shipmentId, carrierId, note) {
   const result = await request(
     `/api/v1/shipments/${encodeURIComponent(shipmentId)}/assign-carrier`,
     { method: 'POST', body: { carrierId, ...changeBody(note) } },
+  );
+  if (!result.ok) return result;
+
+  return { ...result, body: normalizeShipment(result.body) };
+}
+
+export async function acknowledgeShipmentException(shipmentId, note) {
+  const result = await request(
+    `/api/v1/shipments/${encodeURIComponent(shipmentId)}/exception/acknowledge`,
+    { method: 'POST', body: changeBody(note) },
+  );
+  if (!result.ok) return result;
+
+  return { ...result, body: normalizeShipment(result.body) };
+}
+
+export async function resolveShipmentException(shipmentId, note) {
+  const result = await request(
+    `/api/v1/shipments/${encodeURIComponent(shipmentId)}/exception/resolve`,
+    { method: 'POST', body: { note } },
   );
   if (!result.ok) return result;
 

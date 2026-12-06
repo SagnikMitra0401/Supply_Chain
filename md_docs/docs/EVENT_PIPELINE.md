@@ -36,7 +36,7 @@ The pipeline is built once, against the vocabulary the product needs — not aga
 `shipment.*` only, because fulfillment cannot be retrofitted without a schema
 version bump (ADR 0011, ADR 0012). Namespaced event types:
 
-- `shipment.created`, `shipment.status_changed`, `shipment.carrier_assigned`, `shipment.note_added`, `shipment.location_updated`
+- `shipment.created`, `shipment.status_changed`, `shipment.carrier_assigned`, `shipment.note_added`, `shipment.exception_acknowledged`, `shipment.exception_resolved`, `shipment.location_updated`
 - `order.placed`, `order.allocated`, `order.partially_allocated`, `order.fulfilled`, `order.cancelled`
 - `inventory.received`, `inventory.reserved`, `inventory.reservation_released`, `inventory.dispatched`, `inventory.transferred`, `inventory.written_off`, `inventory.adjusted`
 - `batch.expired`, `batch.at_risk`

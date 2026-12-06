@@ -2219,6 +2219,87 @@ textarea:focus-visible {
   padding-left: 6px;
 }
 
+/* Exception surface */
+
+/* The context line is operative data: --text-secondary (6.75:1), never
+   --text-tertiary, which §3.3 limits to axis ticks and disabled text. */
+.exception__context {
+  margin: 8px 0 0;
+  font-size: var(--font-caption);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  border-left: 2px solid var(--border-subtle);
+  padding-left: 8px;
+}
+
+.exception__age {
+  color: var(--text-secondary);
+}
+
+.exception__resolution {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--status-delivered);
+  background: var(--surface-raised);
+  font-size: var(--font-caption);
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.exception__resolution-label {
+  display: block;
+  font-size: var(--font-micro);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.exception__form {
+  display: grid;
+  gap: 6px;
+  align-items: start;
+  margin-top: 8px;
+}
+
+.exception__form .field {
+  margin: 0;
+}
+
+.exception__form--resolve {
+  border: 1px solid color-mix(in srgb, var(--status-exception) 55%, transparent);
+  border-radius: var(--radius-control);
+  background: var(--wash-danger);
+  padding: 8px;
+}
+
+.exception__confirm-text {
+  margin: 0;
+  font-size: var(--font-caption);
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.exception__confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.exception__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exception__count {
+  font-size: var(--font-caption);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Commands */
 
 .commands {

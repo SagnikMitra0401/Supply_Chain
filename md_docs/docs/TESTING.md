@@ -32,6 +32,7 @@
 ## 3. Failure drills
 
 Run controlled tests in development/staging:
+
 - Stop worker while events are being ingested.
 - Restart API while clients are connected.
 - Temporarily block Redis.
@@ -48,6 +49,7 @@ Record expected result, observed result, logs/metrics and remediation.
 ## 4. Load test profile
 
 Do not select impressive numbers without measurement. Define:
+
 - Shipment count.
 - Event rate and burst size.
 - Number of concurrent dashboard clients.
@@ -58,6 +60,7 @@ Do not select impressive numbers without measurement. Define:
 - Hardware/service plan and region.
 
 Report:
+
 - Throughput.
 - p50/p95/p99 latency.
 - Error rate.
@@ -94,6 +97,7 @@ Use k6 or another maintained load-testing tool. Do not run aggressive tests agai
 ## 6. Release gate
 
 Do not release a phase unless:
+
 - Required tests pass.
 - Build succeeds.
 - No known critical/high security issue is untriaged.
@@ -112,11 +116,12 @@ equivalent local alternative. Tests never touch a database whose name does not e
 
 - `backend`: `npm test` (Node's built-in runner). The test helper rewrites the database name
   to `<base>_<label>_test`, so every test file is isolated. Set `MONGODB_URI` and
-  `NODE_ENV=test`. Last observed: **194 passed, 0 skipped** against the Atlas replica set.
-- `frontend`: `npm test` (Vitest). Last observed: **204 passed** across 29 files, including
-  the design-token tests (`test/design/`) and the component tests (`test/components/`).
+  `NODE_ENV=test`. Last observed: **217 passed, 0 skipped** against the Atlas replica set.
+- `frontend`: `npm test` (Vitest). Last observed: **239 passed** across 32 files, including
+  the design-token tests (`test/design/`), the component tests (`test/components/`) and the
+  exception-panel tests.
 - `e2e`: Playwright click tests against the real API, the real frontend and a disposable
   Atlas database named `supply_chain_e2e_test`. Seed it with `npm run seed`, start the API
   on `:4000` and the frontend on `:5173`, then `npx playwright test`. See `e2e/README.md`
-  for the exact commands. Last observed: **22 passed** across `batch2`, `workspace` and
-  `visual` specs, no Docker.
+  for the exact commands. Last observed: **24 passed** across `batch2`, `workspace`,
+  `exception` and `visual` specs, no Docker.

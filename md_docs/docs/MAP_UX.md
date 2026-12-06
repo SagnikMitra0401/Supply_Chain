@@ -17,6 +17,9 @@ here yet.** That is a deliberate deferral, not an omission:
 - `DESIGN_SYSTEM.md` likewise has no order/allocation/zone-capacity component inventory yet.
   Any new fulfillment surface must add its components and states there before it is styled.
 
+**Not deferred:** the shipment **exception surface** (§2.5 item 3) — acknowledge/resolve with
+evidence — is shipment tracking operations, not fulfillment, and is in scope now.
+
 ---
 
 ## 1. Core principle
@@ -60,8 +63,9 @@ A single 42px row supporting combined filtering without per-filter cards:
 Organized into clearly separated sections without awkward nested scrolling:
 1. **Shipment overview:** Reference, status, carrier, tracking mode, origin, destination, last known position/source, last update timestamp, and freshness.
 2. **Route information:** Origin/destination, planned route distance/geometry status, actual route if recorded, and ETA only when reliable data exists.
-3. **Shipment timeline:** Chronological events (creation, pickup, transit, delays, exceptions, delivery, notes) showing **occurrence time**, **ingestion/received time**, **source**, and **location** when present.
-4. **Purposeful operational actions:** Grouped action area respecting server permissions:
+3. **Exception surface:** Appears only when the selected shipment carries an exception record (`shipment.exception`); a live shipment with no exception has no panel. Shows the exception **state** (`Open` / `Acknowledged` / `Resolved`) as text with a status chip, when and by whom it was **opened** (with its age), and when and by whom it was **acknowledged** and **resolved**, plus the **resolution note** once resolved. **Acknowledge** (optional note, ≤500) and **Resolve** (required reason, ≤500) are permission-gated: `org_admin` and `ops_manager` may do both, a `dispatcher` may only acknowledge, a `viewer` sees the evidence with no action controls. Both actions are audited and call `POST /api/v1/shipments/:id/exception/acknowledge` and `POST /api/v1/shipments/:id/exception/resolve`; resolve closes the exception record only and never changes shipment status. The operator inspects evidence here, then reads history below, then acts.
+4. **Shipment timeline:** Chronological events (creation, pickup, transit, delays, exceptions, delivery, notes) showing **occurrence time**, **ingestion/received time**, **source**, and **location** when present.
+5. **Purposeful operational actions:** Grouped action area respecting server permissions:
    - Guarded status transitions (with confirmation for destructive states like `cancelled`).
    - Operational note submission (`POST /api/v1/shipments/:id/notes`).
    - Carrier assignment/reassignment and inline carrier creation.
