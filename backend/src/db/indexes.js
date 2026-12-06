@@ -15,6 +15,11 @@ export async function ensureIndexes(db) {
 
   await db.collection('hubs').createIndex({ organizationId: 1, name: 1 });
   await db.collection('hubs').createIndex({ location: '2dsphere' });
+  await db.collection('hubs').createIndex({ organizationId: 1, tier: 1 });
+
+  await db
+    .collection('hubZones')
+    .createIndex({ organizationId: 1, hubId: 1, name: 1 }, { unique: true });
 
   await db
     .collection('shipments')
@@ -22,6 +27,8 @@ export async function ensureIndexes(db) {
   await db.collection('shipments').createIndex({ organizationId: 1, status: 1, updatedAt: -1 });
   await db.collection('shipments').createIndex({ organizationId: 1, carrierId: 1, status: 1 });
   await db.collection('shipments').createIndex({ organizationId: 1, mode: 1, createdAt: -1 });
+  await db.collection('shipments').createIndex({ organizationId: 1, kind: 1, status: 1 });
+  await db.collection('shipments').createIndex({ organizationId: 1, orderId: 1 });
   await db.collection('shipments').createIndex({ currentLocation: '2dsphere' });
 
   await db

@@ -1,4 +1,5 @@
 import { allowedNextStatuses } from '../../domain/shipmentLifecycle.js';
+import { shipmentKind } from '../../domain/shipments.js';
 
 function isoOrNull(value) {
   if (!value) return null;
@@ -35,6 +36,10 @@ export function toShipmentResource(shipment) {
     organizationId: String(shipment.organizationId),
     reference: shipment.reference,
     mode: shipment.mode,
+    kind: shipmentKind(shipment),
+    orderId: shipment.orderId ? String(shipment.orderId) : null,
+    fromHubId: shipment.fromHubId ? String(shipment.fromHubId) : null,
+    toHubId: shipment.toHubId ? String(shipment.toHubId) : null,
     status: shipment.status,
     carrierId: shipment.carrierId ? String(shipment.carrierId) : null,
     origin: toPlace(shipment.origin),

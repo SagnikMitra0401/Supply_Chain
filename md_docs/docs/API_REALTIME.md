@@ -89,22 +89,24 @@ payload:
 `allowedModes` is derived server-side from `ALLOW_SIMULATION`; it is `["live"]` when the deployment
 disables simulation. The client reads it to hide simulation controls and never sends it.
 
-
 ## 2. Authoritative routes
 
 ### Implemented in Phase 1 (current)
 
 Health (root, unversioned):
+
 - `GET /health` — API liveness (`200`)
 - `GET /ready` — MongoDB readiness (`200` ok with latency, `503` degraded)
 
 Identity (`/api/v1/auth`):
+
 - `POST /auth/login` — email/password sign-in, sets `HttpOnly` session cookie + CSRF token
 - `GET /auth/session` — returns active session payload (`user`, `activeOrganizationId`, `organizations`, `allowedModes`, `csrfToken`)
 - `POST /auth/session/active-organization` — switches active organization (membership-checked + audit logged)
 - `POST /auth/logout` — revokes session (`requireAuth` + CSRF)
 
 Shipments (`/api/v1/shipments`):
+
 - `GET /shipments` — bounded list (max 50), supports `status`, `carrierId`, `mode`, `updatedAfter`, `updatedBefore`, `freshness`, `search`
 - `POST /shipments` — creates shipment (`shipment.create` + CSRF + server-derived mode policy)
 - `GET /shipments/:shipmentId` — single shipment resource (includes optional `plannedRoute` `LineString` or `null`)
@@ -117,10 +119,13 @@ Shipments (`/api/v1/shipments`):
 - `GET /shipments/:shipmentId/audit` — shipment audit trail (`audit.read`)
 
 Carriers and hubs (`/api/v1`):
+
 - `GET /carriers` (`shipment.read`)
 - `POST /carriers` (`carrier.write` + CSRF)
 - `GET /hubs` (`shipment.read`) — 200 `{ "hubs": [Hub] }` (used directly by the map hubs layer)
 - `POST /hubs` (`hub.write` + CSRF) — 201 `Hub`, `Location: /api/v1/hubs/{id}`
+- `GET /hubs/:hubId/zones` (`shipment.read`) — 200 `{ "zones": [HubZone] }`
+- `POST /hubs/:hubId/zones` (`hub.write` + CSRF) — 201 `HubZone`; `409 HUB_ZONE_TAKEN` for a duplicate name, `404 HUB_NOT_FOUND` when the hub is unknown or belongs to another organization
 
 `Hub` resource shape:
 
@@ -129,16 +134,36 @@ Carriers and hubs (`/api/v1`):
   "id": "65f1…",
   "name": "Mumbai DC",
   "location": { "type": "Point", "coordinates": [72.8777, 19.076] },
+  "tier": "major",
+  "region": "west",
   "status": "active",
   "createdAt": "2026-12-05T09:00:00.000Z",
   "updatedAt": "2026-12-05T09:00:00.000Z"
 }
 ```
 
+`tier` is `major` or `local` (ADR 0012). A hub created before tiers existed reads as `local`,
+because only a local hub may serve a consumer directly.
+
+`HubZone` resource shape (ADR 0014 — capacity is pooled per zone, across all products):
+
+```json
+{
+  "id": "65f1…",
+  "hubId": "65f1…",
+  "name": "cold",
+  "capacityUnits": 250,
+  "createdAt": "2026-12-06T09:00:00.000Z",
+  "updatedAt": "2026-12-06T09:00:00.000Z"
+}
+```
+
 Map (`/api/v1/map`):
+
 - `GET /map/shipments` — viewport-bounded query (`bbox=west,south,east,north`, max 200 rows, reports `truncated`); accepts the same filters as `GET /shipments`, including `freshness`
 
 Analytics (`/api/v1/analytics`):
+
 - `GET /analytics/overview` — `shipmentCountsByStatus` pipeline (`analytics.read`)
 - `GET /analytics/throughput` — `shipmentThroughputByDay` pipeline (`analytics.read`)
 
@@ -146,14 +171,14 @@ Analytics (`/api/v1/analytics`):
 
 `GET /shipments` and `GET /map/shipments` accept the same parameters:
 
-| Parameter | Values | Meaning |
-|---|---|---|
-| `status` | `created`, `in_transit`, `delayed`, `exception`, `delivered`, `cancelled` | Lifecycle status. `status=exception` is the exception filter (FR-MAP-05); there is no separate `hasException` parameter. |
-| `carrierId` | object id | Active organization's carrier. |
-| `mode` | `live`, `simulation` | Data mode; omitted means both modes. |
-| `updatedAfter`, `updatedBefore` | ISO 8601 | Bounds on `updatedAt`. |
-| `freshness` | `fresh`, `aging`, `stale`, `unknown` | Location freshness, computed **from server time** against `locationObservedAt` (see below). |
-| `search` | ≤64 characters | Case-insensitive reference prefix match. |
+| Parameter                       | Values                                                                    | Meaning                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `status`                        | `created`, `in_transit`, `delayed`, `exception`, `delivered`, `cancelled` | Lifecycle status. `status=exception` is the exception filter (FR-MAP-05); there is no separate `hasException` parameter. |
+| `carrierId`                     | object id                                                                 | Active organization's carrier.                                                                                           |
+| `mode`                          | `live`, `simulation`                                                      | Data mode; omitted means both modes.                                                                                     |
+| `updatedAfter`, `updatedBefore` | ISO 8601                                                                  | Bounds on `updatedAt`.                                                                                                   |
+| `freshness`                     | `fresh`, `aging`, `stale`, `unknown`                                      | Location freshness, computed **from server time** against `locationObservedAt` (see below).                              |
+| `search`                        | ≤64 characters                                                            | Case-insensitive reference prefix match.                                                                                 |
 
 `freshness` thresholds match the map legend and marker ring
 (`frontend/src/map/markers.js`):
@@ -190,8 +215,10 @@ Shape only; each needs its own schema and authorization tests before mounting.
 - Orders: `POST /orders`, `GET /orders/:orderId`, `POST /orders/:orderId/allocate`, `POST /orders/:orderId/cancel`
 - Returns: `POST /returns`, `POST /returns/:rmaId/inspect`, `POST /returns/:rmaId/close`, `POST /returns/:rmaId/deny`
 - Supply: `GET|POST /production-sites`, `GET|POST /reorder-policies`, `POST /replenishment/:id/{approve,reject}`
-- Capacity: `GET /hubs/:hubId/zones`
 - Analytics: `GET /analytics/fill-rate`, `GET /analytics/write-offs`, `GET /analytics/zone-utilisation`
+
+Zone capacity endpoints are already implemented (see the hub section above); the remaining
+fulfillment routes are Phase 3 work.
 
 Stock reads return derived values and must state the ledger `asOf` time. No endpoint
 accepts a client-supplied absolute stock count; stock changes only through a movement.
@@ -245,7 +272,7 @@ Command rules:
   `shipment.exception_resolved` as a tracking event and an audit record. An already resolved
   exception is `409 EXCEPTION_NOT_OPEN`.
 - Both routes use organization-scoped lookup: an unknown or foreign-tenant shipment is `404
-  SHIPMENT_NOT_FOUND`, and a role without the permission is `403 PERMISSION_DENIED`. Viewers hold
+SHIPMENT_NOT_FOUND`, and a role without the permission is `403 PERMISSION_DENIED`. Viewers hold
   neither permission; a dispatcher may acknowledge but not resolve; `ops_manager` and `org_admin`
   hold both.
 - Both are conditional writes inside a transaction, so two concurrent acknowledges cannot both
@@ -257,7 +284,6 @@ Command rules:
 `receivedAt` (ingestion time), `sourceType` (`carrier`, `gps`, `operator`, `simulation`) and
 `location` (`{ point, type }` or `null`), alongside the existing `sequence`, `fromStatus`,
 `toStatus`, `note` and `actorType` fields. `receivedAt` is never collapsed into `occurredAt`.
-
 
 ## 3. WebSocket contract (Socket.IO)
 
@@ -282,10 +308,10 @@ One Socket.IO server is attached to the same HTTP server as the REST API, on nam
 The server derives the room itself; a `room` string sent by the client is ignored
 (`FR-RT-02`).
 
-| Scope | Authorization | Room | Ack `cursor` |
-|---|---|---|---|
-| `organization` | `shipment.read` in the active organization | `org:{organizationId}` | current time in milliseconds |
-| `shipment` | `shipment.read` **and** the shipment belongs to the active organization (object-level `findById`) | `shipment:{shipmentId}` | that shipment's `sequence` |
+| Scope          | Authorization                                                                                     | Room                    | Ack `cursor`                 |
+| -------------- | ------------------------------------------------------------------------------------------------- | ----------------------- | ---------------------------- |
+| `organization` | `shipment.read` in the active organization                                                        | `org:{organizationId}`  | current time in milliseconds |
+| `shipment`     | `shipment.read` **and** the shipment belongs to the active organization (object-level `findById`) | `shipment:{shipmentId}` | that shipment's `sequence`   |
 
 Ack: `{ ok: true, room, cursor }` on success, or
 `{ ok: false, code: 'PERMISSION_DENIED' | 'INVALID_SCOPE' }`. A shipment that is unknown or
@@ -333,13 +359,13 @@ safe to call with no listeners in either room.
 
 ### Limits (`FR-RT-07`)
 
-| Limit | Value |
-|---|---|
-| Rooms per socket | 20 |
-| Client messages per socket | 240 per 60 s |
-| Message size | 16 KiB (`maxHttpBufferSize`) |
-| Replay bound | 200 events per `resume` |
-| Cursor retention | 24 hours |
+| Limit                      | Value                        |
+| -------------------------- | ---------------------------- |
+| Rooms per socket           | 20                           |
+| Client messages per socket | 240 per 60 s                 |
+| Message size               | 16 KiB (`maxHttpBufferSize`) |
+| Replay bound               | 200 events per `resume`      |
+| Cursor retention           | 24 hours                     |
 
 Exceeding the message budget sends `error { code: 'RATE_LIMITED' }` and disconnects the
 socket. Exceeding the room cap denies the extra subscription.
@@ -358,10 +384,10 @@ The Socket.IO **Redis adapter is optional and off by default** (ADR 0016/0018). 
 `REDIS_URL` the gateway uses the in-memory adapter, which is correct for a single API
 instance only. Multi-instance fan-out is a Phase 7 prerequisite, not a Phase 2 guarantee.
 
-
 ## 4. Reconnect and gap recovery
 
 The client stores the last acknowledged cursor per subscription scope. On reconnect it:
+
 1. Re-authenticates the connection (the cookie is presented again).
 2. Re-authorizes the subscription with `subscribe` and reads the new ack `cursor`.
 3. Sends `resume { cursor }` with its last applied cursor.
@@ -384,7 +410,6 @@ Cursor meaning is scope-dependent: shipment `sequence` for a shipment room,
 - Revoked sessions are disconnected with `gateway.disconnectSession(sessionId)`, and every
   `subscribe`/`resume` re-reads the session so a stale socket cannot resubscribe.
 - TLS terminates at the platform in deployed environments.
-
 
 ## 6. Versioning
 

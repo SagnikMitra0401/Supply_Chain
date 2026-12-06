@@ -361,7 +361,7 @@ metadata the design system depends on.
 (`backend/test/analytics/analytics-api.test.js:145-185`). Keep this gap open as
 a standing contract check.
 
-## 26. `[F+B]` Exception surface — P0 (building now, Phase 1 close-out)
+## 26. `[F+B]` Exception surface — P0 (closed, Phase 1 close-out)
 
 `PROJECT.md` §4 lists operational exceptions: focus the map on the affected shipment,
 inspect evidence/freshness, and acknowledge or resolve with an audit record. Before this

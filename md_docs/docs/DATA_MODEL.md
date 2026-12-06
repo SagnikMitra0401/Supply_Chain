@@ -15,12 +15,14 @@
 ## 2. Proposed collections
 
 ### `organizations`
+
 - `_id`
 - `name`
 - `status`
 - `createdAt`, `updatedAt`
 
 ### `users`
+
 - `_id`
 - `email` (normalized)
 - `passwordHash` or external identity reference
@@ -28,6 +30,7 @@
 - `createdAt`, `updatedAt`
 
 ### `memberships`
+
 - `_id`
 - `organizationId`
 - `userId`
@@ -38,7 +41,9 @@
 Unique index: `{ organizationId: 1, userId: 1 }`.
 
 ### `shipments`
+
 A shipment is one **transport leg**, not the fulfillment aggregate (ADR 0012).
+
 - `_id`
 - `organizationId`
 - `reference`
@@ -75,6 +80,7 @@ Acknowledge and resolve mutate only this block and append to `trackingEvents`; t
 `note` is copied into `resolutionNote`.
 
 Indexes:
+
 - Unique `{ organizationId: 1, reference: 1, mode: 1 }` (confirm reference reuse policy).
 - `{ organizationId: 1, status: 1, updatedAt: -1 }`.
 - `{ organizationId: 1, carrierId: 1, status: 1 }`.
@@ -83,7 +89,9 @@ Indexes:
 - Additional indexes only from measured query patterns.
 
 ### `trackingEvents`
+
 Written by `appendEvent` in `backend/src/store/shipments.js` for operator actions:
+
 - `_id`
 - `organizationId`
 - `shipmentId`
@@ -114,12 +122,14 @@ index) in the same change that starts the Phase 2 asynchronous pipeline. The ind
 match `receivedAt`, the ingestion-order field that actually exists.
 
 Indexes:
+
 - Unique `{ organizationId: 1, eventId: 1 }`.
 - Unique `{ organizationId: 1, shipmentId: 1, sequence: 1 }`.
 - `{ organizationId: 1, shipmentId: 1, occurredAt: 1 }`.
 - `{ organizationId: 1, receivedAt: 1 }` for ingestion-order scans.
 
 ### `carriers`
+
 - `_id`
 - `organizationId`
 - `name`
@@ -128,6 +138,7 @@ Indexes:
 - `createdAt`, `updatedAt`
 
 ### `hubs`
+
 - `_id`
 - `organizationId`
 - `name`
@@ -139,12 +150,15 @@ Indexes:
 - `createdAt`, `updatedAt`
 
 Indexes:
+
 - `{ organizationId: 1, name: 1 }` (existing).
 - `2dsphere` on `location` (existing).
 - `{ organizationId: 1, tier: 1 }` for network queries.
 
 ### `hubZones`
+
 Capacity is pooled per zone, not per product (ADR 0014). A hub has one or more.
+
 - `_id`
 - `organizationId`
 - `hubId`
@@ -153,9 +167,11 @@ Capacity is pooled per zone, not per product (ADR 0014). A hub has one or more.
 - `createdAt`, `updatedAt`
 
 Indexes:
+
 - `{ organizationId: 1, hubId: 1, name: 1 }` unique.
 
 ### `products`
+
 - `_id`
 - `organizationId`
 - `sku`
@@ -170,14 +186,18 @@ Indexes:
 - `createdAt`, `updatedAt`
 
 Indexes:
+
 - `{ organizationId: 1, sku: 1 }` unique.
 - `{ organizationId: 1, categoryId: 1 }`.
 
 ### `productCategories`
+
 - `_id`, `organizationId`, `name`, `parentCategoryId` (nullable, for a category tree)
 
 ### `stockBatches`
+
 Physical stock identity. A product's stock is the sum of its batches.
+
 - `_id`
 - `organizationId`
 - `hubId`, `zoneName`
@@ -191,12 +211,15 @@ Physical stock identity. A product's stock is the sum of its batches.
 - `createdAt`, `updatedAt`
 
 Indexes:
+
 - `{ organizationId: 1, hubId: 1, productId: 1, expiryAt: 1 }` for FEFO.
 - `{ organizationId: 1, productId: 1, lotCode: 1 }`.
 - `{ organizationId: 1, serialCode: 1 }` unique when `serialCode` is present.
 
 ### `inventoryMovements`
+
 The append-only ledger (ADR 0011). Every stock change is one row. Never update or delete; correct with a compensating movement.
+
 - `_id`
 - `organizationId`
 - `mode`: `live | simulation` — **part of the ledger key**, so simulated and live stock never fold together
@@ -213,12 +236,15 @@ The append-only ledger (ADR 0011). Every stock change is one row. Never update o
 Ledger key for folding: `(organizationId, mode, hubId, productId, batchId)`.
 
 Indexes:
+
 - `{ organizationId: 1, mode: 1, hubId: 1, productId: 1, createdAt: 1 }` for folds.
 - `{ organizationId: 1, mode: 1, batchId: 1, createdAt: 1 }`.
 - `{ organizationId: 1, type: 1, occurredAt: 1 }`.
 
 ### `customerOrders`
+
 The fulfillment aggregate (ADR 0012).
+
 - `_id`
 - `organizationId`
 - `reference`
@@ -229,13 +255,16 @@ The fulfillment aggregate (ADR 0012).
 - `createdAt`, `updatedAt`
 
 Indexes:
+
 - `{ organizationId: 1, reference: 1 }` unique.
 - `{ organizationId: 1, status: 1, createdAt: -1 }`.
 
 ### `orderLines`
+
 - `_id`, `organizationId`, `orderId`, `productId`, `quantity`, `allocatedQuantity` (derived)
 
 ### `allocations`
+
 - `_id`
 - `organizationId`
 - `orderLineId`, `orderId`
@@ -246,10 +275,12 @@ Indexes:
 - `createdAt`, `updatedAt`
 
 Indexes:
+
 - `{ organizationId: 1, orderId: 1 }`.
 - `{ organizationId: 1, batchId: 1, status: 1 }`.
 
 ### `returns` (RMA)
+
 - `_id`, `organizationId`
 - `rmaNumber` (unique per organization)
 - `orderId`, `orderLineId`, `shipmentId`
@@ -260,17 +291,21 @@ Indexes:
 - `createdAt`, `updatedAt`
 
 Indexes:
+
 - `{ organizationId: 1, rmaNumber: 1 }` unique.
 - `{ organizationId: 1, status: 1, createdAt: -1 }`.
 
 ### `returnInspections`
+
 - `_id`, `organizationId`, `returnId`
 - `grade`: `saleable | repairable | scrap`
 - `disposition`: `restock | repair | write_off | return_to_vendor` (return_to_vendor is Phase 4+)
 - `notes`, `actorId`, `inspectedAt`
 
 ### `productionSites`
+
 Regional source of goods (ADR 0013).
+
 - `_id`, `organizationId`
 - `name`
 - `region`
@@ -279,12 +314,15 @@ Regional source of goods (ADR 0013).
 - `status`, `createdAt`, `updatedAt`
 
 ### `seasonalFactors`
+
 - `_id`, `organizationId`, `region`, `productId`
 - `weeklyFactor`: map or array of `{ weekOfYear, factor }`
 - `createdAt`, `updatedAt`
 
 ### `productionRateChanges`
+
 Every rate change is explainable (ADR 0013).
+
 - `_id`, `organizationId`, `siteId`, `productId`
 - `fromRate`, `toRate`
 - `reason`: `seasonal | disruption | recovery | manual`
@@ -293,12 +331,14 @@ Every rate change is explainable (ADR 0013).
 - `actorId`, `createdAt`
 
 ### `reorderPolicies`
+
 - `_id`, `organizationId`, `hubId`, `productId`
 - `reorderPoint`, `targetLevel`
 - `supplyFrom`: `production | hub` with `sourceSiteId` or `sourceHubId`
 - `createdAt`, `updatedAt`
 
 ### `requestPolicies` (straight-through rules — ADR 0015)
+
 - `_id`, `organizationId`
 - `requestType`: `allocation | transfer | replenishment | return | adjustment`
 - `autoApprove`: boolean
@@ -306,26 +346,28 @@ Every rate change is explainable (ADR 0013).
 - `samplingRate`: fraction of auto-approved requests to review later
 - `createdAt`, `updatedAt`
 
-
 ### `outbox`
+
 - `_id`
 - `eventId`
 - `organizationId`
 - `topic`
 - `payloadReference`
-- `status`: `pending | claimed | published | failed`
+- `status`: `pending | claimed | published | deadLetter`
 - `attempts`
 - `nextAttemptAt`
-- `claimedAt`
+- `claimedBy`, `claimedAt`
 - `publishedAt`
-- `lastErrorCode` (avoid sensitive payloads)
+- `lastErrorCode` (`MAX_ATTEMPTS_EXCEEDED` on dead-letter; avoid sensitive payloads)
 - `createdAt`, `updatedAt`
 
 Indexes:
-- Unique `{ eventId: 1, topic: 1 }`.
-- `{ status: 1, nextAttemptAt: 1, createdAt: 1 }`.
+
+- Unique `{ organizationId: 1, eventId: 1, topic: 1 }`.
+- `{ status: 1, nextAttemptAt: 1, createdAt: 1 }` for the relay claim.
 
 ### `auditLogs`
+
 - `_id`
 - `organizationId`
 - `actorType`
@@ -341,6 +383,7 @@ Indexes:
 Audit records must not contain credentials or unnecessary personal data.
 
 ### `simulationScenarios`
+
 - `_id`
 - `organizationId`
 - `name`
@@ -351,6 +394,7 @@ Audit records must not contain credentials or unnecessary personal data.
 - `createdBy`
 
 ### `dailyMetrics` (optional later)
+
 - `organizationId`
 - `mode`
 - `date`
@@ -368,6 +412,7 @@ Do not use a mutable shipment document as the only record of what happened. Do n
 ## 4. Data retention
 
 Before production, define retention by category:
+
 - Account and membership data.
 - Shipment operational data.
 - **Customer order data, including delivery addresses — the first personal data introduced by fulfillment (see `SECURITY_COMPLIANCE.md`).**
@@ -396,6 +441,7 @@ Use purpose limitation and minimization. Retention periods must be decided with 
 ## 5. Aggregation pipeline catalogue
 
 Implement and test named pipelines:
+
 - `shipmentCountsByStatus`
 - `shipmentThroughputByDay`
 - `onTimeDeliveryRate`
@@ -413,6 +459,7 @@ Implement and test named pipelines:
 - `hubZoneUtilisation` — occupancy ÷ capacity over time
 
 Each pipeline must:
+
 - Apply organization scope first.
 - Apply `mode` explicitly.
 - Apply time bounds.
