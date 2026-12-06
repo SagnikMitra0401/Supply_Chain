@@ -8,6 +8,8 @@ export const PERMISSIONS = Object.freeze({
   EXCEPTION_RESOLVE: 'exception.resolve',
   CARRIER_WRITE: 'carrier.write',
   HUB_WRITE: 'hub.write',
+  INVENTORY_WRITE: 'inventory.write',
+  ORDER_WRITE: 'order.write',
   MEMBER_MANAGE: 'member.manage',
   ORGANIZATION_MANAGE: 'organization.manage',
   ANALYTICS_READ: 'analytics.read',
@@ -23,6 +25,8 @@ export const ROLES = Object.freeze({
 
 const READ_ONLY = [PERMISSIONS.SHIPMENT_READ, PERMISSIONS.ANALYTICS_READ];
 
+// Phase 3: a dispatcher places orders and receives stock (PROJECT.md §3), so it
+// holds order.write and inventory.write. A viewer holds neither.
 const MATRIX = Object.freeze({
   [ROLES.ORG_ADMIN]: new Set(Object.values(PERMISSIONS)),
   [ROLES.OPS_MANAGER]: new Set([
@@ -35,6 +39,8 @@ const MATRIX = Object.freeze({
     PERMISSIONS.EXCEPTION_RESOLVE,
     PERMISSIONS.CARRIER_WRITE,
     PERMISSIONS.HUB_WRITE,
+    PERMISSIONS.INVENTORY_WRITE,
+    PERMISSIONS.ORDER_WRITE,
     PERMISSIONS.AUDIT_READ,
   ]),
   [ROLES.DISPATCHER]: new Set([
@@ -44,6 +50,8 @@ const MATRIX = Object.freeze({
     PERMISSIONS.SHIPMENT_ASSIGN_CARRIER,
     PERMISSIONS.SHIPMENT_REROUTE,
     PERMISSIONS.EXCEPTION_ACKNOWLEDGE,
+    PERMISSIONS.INVENTORY_WRITE,
+    PERMISSIONS.ORDER_WRITE,
   ]),
   [ROLES.VIEWER]: new Set(READ_ONLY),
 });

@@ -20,7 +20,8 @@
 | `WORKSTREAM.md` | Phase 1 M8 workstream plan and file-ownership rules (historical) |
 | `WORKSTREAM_PHASE2.md` | Phase 1 close-out (batch 2) workstream plan (historical) |
 | `WORKSTREAM_PHASE2_EVENTS.md` | Earlier Phase 2 planning (historical; transport/queue decisions superseded) |
-| `WORKSTREAM_PHASE2_BUILD.md` | **Current** Phase 2 build plan, frozen contracts and lane ownership |
+| `WORKSTREAM_PHASE2_BUILD.md` | Phase 2 build plan, frozen contracts and lane ownership (delivered) |
+| `WORKSTREAM_PHASE3_BUILD.md` | **Current** Phase 3 fulfillment plan, frozen contracts and lane ownership |
 | `docs/REQUIREMENTS.md` | Functional requirements and measurable quality requirements |
 | `docs/ARCHITECTURE.md` | System boundaries, components, deployment shape and key flows |
 | `docs/MAP_UX.md` | Map-first interaction model and map behaviour |
