@@ -242,3 +242,16 @@ Root font size: `14px`. Stack: `'Segoe UI Variable Text', 'Segoe UI', system-ui,
 | Create workflow | `frontend/src/map/ShipmentCreate.jsx` | Map-linked origin/destination picking, 3-step progress, reference generator, mode/carrier/ETA, route preview |
 | Analytics workspace | `frontend/src/analytics/AnalyticsPanel.jsx` | 50px KPI strip + fixed drawer with pipeline-backed charts and accessible data tables |
 | Sign-in modal | `frontend/src/session/LoginScreen.jsx` | Flat `--surface-1` backdrop, `--surface-2` card, operational copy |
+
+### 9.1 Fulfillment components — deferred to Phase 3
+
+`PROJECT.md` §4 promises fulfillment surfaces, but **none are specified or built yet**.
+Order entry, allocation preview, split-hub explanation, hub zone capacity pressure, batch
+expiry/write-off and return inspection will be added to this inventory in Phase 3 alongside
+`MAP_UX.md` §0. Until then:
+
+- Do not style or build a fulfillment component from the data model alone.
+- Each new surface must declare its states (loading, empty, stale, error, permission-denied)
+  and its tokens here before implementation, per the anti-slop rules.
+- The existing token set is expected to suffice; a new colour or size means a new token with a
+  measured contrast value, not a literal.

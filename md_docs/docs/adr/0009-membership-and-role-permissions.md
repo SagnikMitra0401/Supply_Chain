@@ -37,6 +37,28 @@ queries, caches and broadcasts far easier.
 | analytics.read                       | yes       | yes         | yes        | yes    |
 | audit.read                           | yes       | yes         | no         | no     |
 
+### Fulfillment permissions (added 2026-12-06, ADR 0011/0012/0015)
+
+| Permission                    | org_admin | ops_manager | dispatcher | viewer |
+| ----------------------------- | --------- | ----------- | ---------- | ------ |
+| catalog.read, inventory.read   | yes       | yes         | yes        | yes    |
+| order.create                  | yes       | yes         | yes        | no     |
+| allocation.execute            | yes       | yes         | yes        | no     |
+| allocation.override           | yes       | yes         | no         | no     |
+| transfer.approve              | yes       | yes         | no         | no     |
+| inventory.receive, inventory.adjust | yes  | yes         | yes        | no     |
+| inventory.write_off           | yes       | yes         | no         | no     |
+| return.authorise              | yes       | yes         | yes        | no     |
+| return.inspect                | yes       | yes         | yes        | no     |
+| catalog.write, production.write | yes     | yes         | no         | no     |
+| policy.write (STP thresholds) | yes       | no          | no         | no     |
+
+Notes:
+- `dispatcher` may allocate within an organization's straight-through policy but cannot override a
+  threshold; `allocation.override` is what routes a beyond-threshold decision to an ops manager.
+- The AI advisor holds no permission; it proposes through the same permission-checked path as a
+  human and never commits.
+
 - The last active `org_admin` of an organization cannot be removed or demoted.
 - Phase 1 has no email delivery. An administrator provisions a member through a one-time
   set-password token displayed once; no invitation email is sent.

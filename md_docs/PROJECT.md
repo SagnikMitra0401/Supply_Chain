@@ -4,7 +4,9 @@
 
 ## 1. Product summary
 
-Supply Chain Control Tower is a **map-first, real-time shipment visibility and operations platform** for logistics organizations. It replaces passive parcel-tracking pages and generic admin dashboards with a dark, high-clarity geospatial command centre where operators monitor shipments, carriers, hubs, routes, delays, and exceptions in real time.
+Supply Chain Control Tower is a **map-first, real-time fulfillment and supply operations platform** for logistics organizations. It replaces passive parcel-tracking pages and generic admin dashboards with a dark, high-clarity geospatial command centre where operators monitor stock across a hub network, place and fulfil orders, move goods between hubs, and track shipments, carriers, routes, delays, and exceptions in real time.
+
+The platform answers a question a pure tracking tool cannot: **can we fulfil this order, from where, and at what cost in time and freshness?** It models a supply chain from **production region → major hub → local hub → consumer**, where regions produce different goods at different rates and hubs hold pooled, perishable stock under finite capacity.
 
 The platform operates with two strictly isolated data modes:
 
@@ -19,15 +21,17 @@ Live and simulated records are explicitly labelled in every API payload and UI s
 
 The goal of the Control Tower is to let a logistics operator open the workspace and **immediately understand the state of the shipment network, locate and select any shipment, inspect its route and event history, execute permitted operational actions, create shipments with map context, and know whether every piece of data is live, simulated, fresh, or stale — without fighting the interface.**
 
-Specifically, the platform must answer seven operational questions at a glance:
+Specifically, the platform must answer these operational questions at a glance:
 
-1. **Where is each shipment right now?** (Observed position, location source, and freshness — never a fabricated coordinate.)
-2. **Where is it going next?** (Origin, destination, planned route geometry, and next milestone/hub.)
-3. **Is it on schedule?** (Lifecycle status, expected delivery, and delay/exception state.)
-4. **What changed recently?** (Chronological, immutable tracking timeline with occurrence time, ingestion time, and source.)
-5. **Which shipments need immediate attention?** (Surfaced exceptions, stale observations, and filtered views.)
-6. **What is the likely delivery outcome?** (Reliable ETA where data supports it; predictive ETA in later phases.)
-7. **Where is operational friction occurring?** (Aggregation-backed throughput, status distribution, and carrier/hub performance.)
+1. **Can we fulfil this order, and from where?** (Which hub(s) hold enough available stock, given pooled capacity, and what is the ranking and reason.)
+2. **Where is each shipment right now?** (Observed position, location source, and freshness — never a fabricated coordinate.)
+3. **Where is it going next?** (Order → hub → consumer, or hub → hub transfer, with planned route geometry and next milestone.)
+4. **Is it on schedule?** (Lifecycle status, expected delivery, and delay/exception state.)
+5. **What changed recently?** (Chronological, immutable timeline with occurrence time, ingestion time, and source.)
+6. **What needs immediate attention?** (Surfaced exceptions, stale observations, stock about to expire, hubs near capacity, and filtered views.)
+7. **What is at risk?** (Batches approaching expiry, waste accumulating, a region's production disrupted, stock that will not sell before it spoils.)
+8. **What is the likely delivery outcome?** (Reliable, modelled ETA where data supports it; predictive ML in later phases per `AI_ML_ROADMAP.md`.)
+9. **Where is operational friction occurring?** (Fill rate, split-order rate, hub stockouts, transfer latency, write-off rate, and carrier/hub performance.)
 
 ---
 
@@ -37,10 +41,12 @@ Access is strictly **organization-scoped** and enforced server-side on every obj
 
 - **Platform administrator:** Manages platform-level configuration and organizations; tightly restricted.
 - **Organization administrator:** Manages organization members, roles, carriers, hubs, and organization settings.
-- **Operations manager:** Monitors network performance, resolves exceptions, assigns/reassings work, and reads audit trails.
-- **Dispatcher:** Creates and updates shipments, advances lifecycle statuses, adds operational notes, and assigns carriers.
-- **Viewer / customer service:** Reads authorized shipment status, routes, and timelines; cannot mutate operational data.
+- **Operations manager:** Monitors network performance, resolves exceptions, assigns/reassigns work, approves allocation and transfer decisions beyond the automated threshold, reads audit trails.
+- **Dispatcher:** Places and allocates orders within policy, creates and updates shipments, advances lifecycle statuses, adds operational notes, and assigns carriers.
+- **Inventory controller:** Receives stock, records adjustments and write-offs, and resolves return inspections. May be a dispatcher or a separate operator depending on organization size.
+- **Viewer / customer service:** Reads authorized shipment status, routes, timelines and stock levels; cannot mutate operational data.
 - **Integration identity:** Scoped machine credential for carrier webhooks or telematics adapters.
+- **AI advisor (non-human):** A read-only, propose-only assistant behind a feature flag. It is never a principal and never holds a permission of its own; anything it proposes is executed, if at all, by an authorized human's action (ADR 0015).
 
 ---
 
@@ -48,14 +54,16 @@ Access is strictly **organization-scoped** and enforced server-side on every obj
 
 The **map is the primary operational canvas**, occupying the dominant share of the workspace (55–65% width on desktop). It is never a decorative widget behind a metric-card dashboard.
 
-Every shipment workflow is map-contextual:
+Every shipment and fulfillment workflow is map-contextual:
 
-- **Create:** Select or confirm geographic origin and destination directly on the map (or via search), preview the route, and persist through the API.
-- **Inspect:** Select a shipment from the navigation list, a map marker, or a cluster; map, list, and detail rail stay synchronized under filtering.
+- **Create / order:** Select or confirm a delivery destination on the map, and preview which hub(s) can serve it and why (distance, available stock, pooled capacity, expiry). Persist through the API.
+- **Inspect:** Select a shipment, order leg or hub from the navigation list, a map marker, or a cluster; map, list, and detail rail stay synchronized under filtering.
 - **Update & assign:** Advance permitted status transitions, record operational notes, or assign/change a carrier from the selected shipment's geographic context.
+- **Allocate & transfer:** When the nearest hub cannot serve an order, show the candidate hubs geographically, split the order across them, and render each hub → hub transfer and hub → consumer delivery leg as a shipment.
+- **Stock & spoilage:** Show stock per hub and zone, flag batches approaching expiry, and surface capacity pressure spatially so an operator sees a hub filling up.
 - **Reroute (Phase 3):** Compare current planned route against proposed waypoints geographically before confirming with an audit reason.
 - **Exceptions:** Focus the map on the affected shipment or segment, inspect evidence/freshness, and acknowledge or resolve with an audit record.
-- **Hubs & geofences:** Represent distribution facilities spatially as neutral context layers, distinct from shipment status.
+- **Hubs & geofences:** Represent distribution facilities and their capacity as context layers, distinct from shipment status.
 
 Non-shipment administration (user profile, organization settings, credentials) may use standard forms, provided any operational geography change reflects on the map.
 
@@ -63,7 +71,12 @@ Non-shipment administration (user profile, organization settings, credentials) m
 
 ## 5. Core capabilities and phased delivery
 
-### Phase 1 — Map-first MVP (current)
+### Phase 1 — Map-first MVP (functional scope delivered; one item deferred)
+
+Functional scope is delivered and verified (194 backend, 204 frontend and 22 browser
+assertions observed green on 2026-12-06). **Phase 1 is not formally closed:** the exception
+surface (gap 26) is deferred to Phase 1.5, and gap 25 is a standing contract guard rather
+than a defect. See `ROADMAP.md` for the exit criteria and the exact remaining items.
 1. Cookie-session authentication, CSRF protection, and organization-scoped RBAC.
 2. Shipment, carrier, and hub domain models with geospatial and uniqueness indexes.
 3. Map-first three-pane operations console (navigation list, dominant map, structured detail rail).
@@ -73,28 +86,53 @@ Non-shipment administration (user profile, organization settings, credentials) m
 7. Explicit live/simulation isolation and honest fetch/readiness telemetry (distinguishing API, database, real-time push, and last sync).
 
 ### Phase 2 — Event pipeline & real-time delivery
-- Canonical immutable event schema, idempotency keys, and late/out-of-order protection.
+- Canonical immutable event schema, idempotency keys, and late/out-of-order protection — **built to the fulfillment vocabulary from the start** (`EVENT_PIPELINE.md`), not shipment-only.
 - Transactional outbox + BullMQ worker on Redis.
 - Authorized Socket.IO rooms with cursor/sequence-based reconnect and resync.
 
-### Phase 3 — Simulation & reliability
-- Named simulation scenarios with start, pause, resume, speed, step, and stop controls.
-- Route legs, hub hand-offs, and deterministic replay without touching live integrations.
-- Failure drills, dead-letter handling, and load-test baselines.
+### Phase 3 — Fulfillment domain (ADRs 0011, 0012, 0014)
+- Product catalogue, batches with expiry and serials, and the inventory movement ledger.
+- Orders, order lines, allocations with split support, reservations, and pooled hub capacity per zone.
+- Multi-leg shipments (`transfer`, `delivery`, `return`) with FEFO dispatch and write-off tracking.
+- Fulfillment analytics: fill rate, split-order rate, stockout rate, write-off rate.
 
-### Phase 4–6 — Real integrations, intelligence & scale
+### Phase 4 — Supply simulation & reliability (ADR 0013)
+- Production sites with seasonal rates and disruption events.
+- Replenishment policy (reorder point → proposed transfer/production → approval).
+- Named simulation scenarios with start, pause, resume, speed, step, and stop on one accelerated clock.
+- Route legs, hub hand-offs, and deterministic replay; failure drills and load baselines.
+
+### Phase 5 — Real integrations & security hardening
 - Carrier/GPS provider adapters behind normalized interfaces.
-- Predictive ETA, anomaly detection, and risk scoring behind feature flags.
+- Security checklist completion, retention and privacy workflows, runbooks.
+
+### Phase 6 — Intelligence (deterministic-first, ADR 0015)
+- Forecasting, spoilage-risk prediction and ranking; the read-only AI advisor behind a flag.
+- ML only when it beats a baseline on real history; never on the mutation path.
+
+### Phase 7 — Scale & high availability
 - Multi-instance horizontal scaling only when measured load requires it.
 
 ---
 
 ## 6. Out of scope for early releases
 
-- Full ERP, billing, invoicing, customs brokerage, or WMS replacement.
+Boundaries for fulfillment are decided in ADR 0011. In short: quantity and
+movement are in scope; warehouse labour and money are not.
+
+- **Warehouse operations**: bin locations, pick waves, put-away, cycle counts,
+  labour management and supplier purchase-order workflow. (Fulfillment inventory —
+  available-to-promise per hub, reservations, transfers, receipts — *is* in scope.)
+- **Money**: pricing, invoicing, payments, refunds and credit notes. Returns settle
+  as replacement, exchange or denial (ADR 0011, ADR 0014).
+- Full ERP, customs brokerage, or a general WMS/ERP replacement.
+- Machine-level factory scheduling (work centres, shifts, finite-capacity
+  scheduling). Production is modelled as regional capacity and lead time (ADR 0013).
 - Unrestricted public tracking pages without organization authorization.
 - Driver surveillance unrelated to documented shipment operations.
-- Autonomous route/carrier mutations without human approval.
+- Autonomous route, allocation or carrier mutations without human approval or a
+  deterministic rule.
+- ML or LLM output on the critical mutation path (ADR 0015).
 - Microservices, Kafka, Kubernetes, or TypeScript migration without an explicit ADR.
 - Claims of SOC 2, ISO 27001, GDPR, or DPDP compliance certification.
 
@@ -110,6 +148,10 @@ The Control Tower succeeds when:
 4. Connection telemetry honestly distinguishes API availability, database readiness, real-time push state, and last sync time.
 5. Analytics trace directly to named MongoDB aggregation pipelines with explicit range, timezone, mode, and freshness metadata.
 6. Cross-tenant isolation, server-side permissions, duplicate-event idempotency, and audit logging hold under automated verification.
+7. An operator can place an order that needs stock from two hubs, see why those hubs were chosen, watch the transfer and delivery legs on the map, and receive a split fulfillment without manual reconciliation.
+8. Every stock figure is reconstructable from the movement ledger, and a hub's pooled capacity is never exceeded by an allocation, transfer or receipt.
+9. Batch expiry, FEFO dispatch and write-off are enforced, and spoilage is visible as a measured loss rather than a silent disappearance.
+10. The system behaves identically on an accelerated clock and on real time, so a demo and a deployment are the same code.
 
 ---
 
@@ -117,9 +159,18 @@ The Control Tower succeeds when:
 
 Use precise operational terms consistently across UI, API, and docs:
 
-- **Shipment:** The tracked consignment.
+- **Shipment:** A transport record — one leg of movement. Kinds: `transfer`, `delivery`, `return`.
+- **Order:** The fulfillment aggregate: one destination, one requested window, one or more product lines.
+- **Allocation:** The decision that a quantity of a product line is served from a specific hub and batch. An order line may have several allocations.
 - **Tracking event:** An observed lifecycle or location update.
 - **Carrier:** The organization transporting the shipment.
 - **Vehicle:** Only when an actual vehicle or device identity exists.
-- **Hub:** A warehouse, port, or distribution facility.
-- **Exception:** An operational condition requiring attention (late, stalled, route deviation, failed delivery).
+- **Hub:** A warehouse, port, or distribution facility. A hub has a **tier** (`major` feeds local hubs; `local` serves consumers) and one or more **zones**.
+- **Zone:** A physically separate storage area within a hub (for example ambient, cold, hazardous). Capacity is pooled per zone, not per product.
+- **Batch:** A quantity of a product received together, carrying an expiry where the product has shelf life and serials where it is serialised.
+- **Available-to-promise (ATP):** `onHand − reserved − allocated` for a batch, product or zone.
+- **Movement:** An immutable ledger entry recording a receipt, reservation, transfer, dispatch, return, adjustment or write-off.
+- **Write-off:** A movement recording loss to expiry, damage or obsolescence.
+- **Production site:** A regional source of goods with a per-product weekly capacity and lead time.
+- **Replenishment:** The policy and proposal that moves stock from production or a major hub to where demand will be.
+- **Exception:** An operational condition requiring attention (late, stalled, route deviation, failed delivery, capacity breach, imminent expiry).

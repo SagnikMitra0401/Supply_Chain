@@ -55,9 +55,18 @@ Inspect the existing repository before proposing file changes. Do not assume a f
 - Simulation data must be visibly labelled in UI and API responses.
 - Default analytics and live operational views must exclude simulation data unless the user explicitly selects simulation or combined mode.
 - Never allow a simulation action to call a real carrier, GPS device or customer-notification integration.
+- **A simulated order must never allocate from a live stock batch; mode is enforced on the ledger key, not just on the order.**
 - Use separate development/test datasets or database namespaces where practical.
 - Do not accept a client-supplied `mode` as sufficient authorization to write live data. Derive allowed mode from server-side role/environment policy.
 - Simulation must exercise the same event validation and processing path as live data wherever safe.
+
+## 5a. AI and automation guardrail
+
+- Follow the deterministic-first ladder (ADR 0015): rules, then optimization, then forecasting, then ML, then an LLM, and only climb when the lower rung cannot do the job.
+- No model or agent may mutate fulfillment state. They advise or propose; deterministic, tested code decides and commits.
+- An external AI service is a paid service (`AGENT_RULES.md` §9): require approval, a budget cap, a feature flag and graceful degradation.
+- Never send customer addresses or raw personal data to an external model; pass aggregates or pseudonymous references.
+- Every automated decision (including straight-through approvals) is logged with a reason code and a sample is reviewed.
 
 ## 6. Map-first guardrails
 
@@ -87,13 +96,17 @@ Inspect the existing repository before proposing file changes. Do not assume a f
 
 - Use immutable event IDs and idempotency keys.
 - Store event occurrence time separately from ingestion/processing time.
+- **Never store stock as an editable counter. Derive it from the movement ledger; a projection must be rebuildable (ADR 0011).**
+- **Reserve stock atomically. Reject a movement that would make available quantity negative; never clamp silently.**
+- **Enforce pooled capacity per hub zone, and partial-fill rather than overfill (ADR 0014).**
+- **Dispatch perishable stock by FEFO; a batch past expiry is not sellable.**
 - Preserve original source payload only when necessary, with redaction and retention controls.
 - Validate state transitions; do not let arbitrary client requests set any status.
 - Handle late/out-of-order events without corrupting current state.
 - Use UTC timestamps in storage and ISO 8601 in APIs.
 - Store coordinates as numeric longitude/latitude in GeoJSON order: `[longitude, latitude]`.
 - Add indexes based on documented query patterns; do not index every field.
-- Define retention and deletion behaviour for each personal-data category.
+- Define retention and deletion behaviour for each personal-data category, including customer order destinations.
 
 ## 9. Dependency and tool discipline
 

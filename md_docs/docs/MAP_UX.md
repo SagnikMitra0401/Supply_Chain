@@ -3,6 +3,20 @@
 > Owner of visual tokens, contrast, typography, and anti-slop rules: [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md).
 > This document owns what the operator can do, how the three-pane workspace behaves, and how map, list, and detail stay synchronized.
 
+## 0. Scope of this document (read first)
+
+This contract currently specifies **shipment tracking only**. `PROJECT.md` §4 promises
+fulfillment workflows — map-contextual order placement, split-hub allocation previews, hub
+zone capacity pressure, and spoilage/expiry warnings — but **no fulfillment UX is specified
+here yet.** That is a deliberate deferral, not an omission:
+
+- **Fulfillment surfaces (orders, allocation preview, zone capacity, batch expiry, returns)
+  are deferred to Phase 3**, to be specified in this document alongside ADR 0011/0012/0014.
+- Until that section exists, do not invent fulfillment screens from the data model alone.
+  Propose them here first, then implement.
+- `DESIGN_SYSTEM.md` likewise has no order/allocation/zone-capacity component inventory yet.
+  Any new fulfillment surface must add its components and states there before it is styled.
+
 ---
 
 ## 1. Core principle

@@ -2,6 +2,12 @@
 
 Do not build every capability at once. Complete each phase's exit criteria before advancing.
 
+> **Scope discipline (2026-12-06).** Phases 3–7 describe a fulfillment platform far larger than
+> the current codebase. The repository today is Phase 1 plus zero Phase 2: no Redis, no outbox,
+> no worker, no Socket.IO. The fulfillment documents are a **design target, not a build queue**.
+> Ship Phase 1 close-out and Phase 2 first. Do not let Phase 3–6 detail pull effort away from
+> them, and do not treat a document existing as permission to start that phase.
+
 ## Phase 0 — Repository and foundation
 
 - Inspect existing repository and preserve useful work.
@@ -17,7 +23,9 @@ Exit: clean local start, build and test commands; no secrets committed.
 ## Phase 1 — Map-first MVP
 
 Decisions: ADR 0007 (tile provider), 0008 (session transport), 0009 (membership and roles),
-0010 (reference uniqueness).
+0010 (reference uniqueness). **Functional scope delivered; not formally closed** — see the
+exit criteria and remaining items below. Fulfillment work re-numbers the later phases; the
+decisions that shape it are ADRs 0011–0015.
 
 Work the milestones in order. Each one ends with lint, tests, formatting and a report of what
 passes, what does not and what remains.
@@ -68,21 +76,39 @@ Exit (must hold before Phase 1 closes; **Phase 1 is not complete yet**):
   and reports its range, timezone, mode and freshness.
 - Lint, tests, formatting and build pass; no secret appears in built frontend assets; CI runs
   without Atlas credentials.
-- The design gaps in [`DESIGN_GAPS.md`](DESIGN_GAPS.md) are closed or explicitly deferred. As of
-  2026-12-06 the only open entries are **26** (the exception surface, a Phase 1.5 proposal that
-  needs backend acknowledge/resolve commands) and **25** (a standing analytics-contract guard, not
-  a defect). No open `[F]` or `[F+B]` defect remains.
+- The design gaps in [`DESIGN_GAPS.md`](DESIGN_GAPS.md) are closed or explicitly deferred.
+  As of 2026-12-06 the only open entries are **26** (the exception surface — a Phase 1.5
+  proposal that needs backend acknowledge/resolve commands) and **25** (a standing
+  analytics-contract guard, not a defect). No other `[F]` or `[F+B]` defect remains open.
+
+**Phase 1 close-out requires one of:**
+- implementing gap 26 (exception acknowledge/resolve), or
+- recording a formal deferral of gap 26 to Phase 1.5 with owner and criteria.
+
+Until then, Phase 1 is **not** closed, and Phase 2 work may proceed in parallel because the
+event pipeline does not depend on the exception surface.
 
 Deferred: real-time delivery (Phase 2), simulation scenario controls and route/hand-off
-visualisation (Phase 3), routing and geocoding providers, and carrier/GPS ingestion. The
+visualisation (Phase 4), routing and geocoding providers, and carrier/GPS ingestion. The
 `mode` field and live-only defaults are
 implemented now so that isolation does not need retrofitting. Live WebSocket updates and
 simulation controls are not Phase 1 even though `PROJECT.md` §5 lists them among MVP capabilities,
 because the event pipeline has to exist first.
 
+**Fulfillment re-plan (2026-12-06).** Decision ADRs 0011–0015 move the product from a shipment
+viewer to a fulfillment control tower: inventory as a ledger, orders as the aggregate with
+multi-leg shipments, pooled hub capacity with FEFO spoilage, regional production on one clock,
+and AI as an advisor only. Phase 2's event pipeline must therefore be built against the full
+vocabulary in `EVENT_PIPELINE.md` §1a from the start. The old "Phase 3 simulation" work is now
+Phase 4, and intelligence moved to Phase 6 so it can be trained on real movement history.
+
 ## Phase 2 — Event pipeline and real-time
 
-- Canonical event schema.
+Built to the **full event vocabulary** in `EVENT_PIPELINE.md` §1a (shipment, order,
+inventory, return, replenishment, production, capacity), not shipment-only, so
+fulfillment does not need a schema-version rewrite.
+
+- Canonical event schema with `effectiveAt` (clock-aware) alongside occurrence/ingestion time.
 - Carrier/operator/simulator ingestion adapters.
 - Immutable event collection.
 - Idempotency and ordering rules.
@@ -92,42 +118,55 @@ because the event pipeline has to exist first.
 
 Exit: duplicate, late and out-of-order events are handled correctly; worker restart recovery is demonstrated.
 
-## Phase 3 — Simulation and reliability
+## Phase 3 — Fulfillment domain (ADRs 0011, 0012, 0014)
 
-- Scenario creation and controls.
-- Deterministic route/event generator.
-- Route legs and hub hand-offs: each leg's arrival scan, acknowledgement at the receiving hub
-  and confirmed next hop, drawn on the map. Until this exists the map shows only each
-  shipment's last known location and status, not the onward route.
-- Clear simulation/live isolation.
-- Failure drills and dead-letter workflow.
-- Observability and audit events.
-- Load-test baseline.
+- Product catalogue, categories, batches (lot/serial/expiry).
+- The inventory movement ledger and rebuildable stock projections.
+- Orders, order lines, allocations with split support and atomic reservations.
+- Pooled hub-zone capacity checks and partial-fill handling.
+- Multi-leg shipments (`transfer`, `delivery`, `return`), FEFO dispatch, write-off.
+- Return (RMA) flow with quarantine, inspection and disposition.
+- Fulfillment analytics: fill rate, split rate, stockout, write-off, zone utilisation.
 
-Exit: repeatable simulation can exercise normal and failure cases without touching live integrations.
+Exit: an order needing two hubs is split, reserved atomically, moved on the map, delivered,
+and every stock figure reconstructs from the ledger; `available` never goes negative under concurrent load.
 
-## Phase 4 — Real integrations and security hardening
+## Phase 4 — Supply simulation and reliability (ADR 0013)
+
+- Production sites, seasonal factors and disruption events.
+- Reorder policies and replenishment proposals.
+- Straight-through request policy (ADR 0015): auto-approve, route, sample.
+- Scenario controls on one accelerated clock: start, pause, resume, speed, step, stop.
+- Route legs, hub hand-offs, deterministic replay.
+- Failure drills, dead-letter workflow, observability, load baseline.
+
+Exit: a region's production can be disrupted in a scenario and the network visibly re-balances,
+with replay producing identical derived stock; simulation never touches live inventory.
+
+## Phase 5 — Real integrations and security hardening
 
 - Select one carrier/device integration based on accessible API and credentials.
 - Implement signature/authentication and normalization.
-- Complete security test checklist.
+- Complete security test checklist, including order/address PII and returns.
 - Data retention and privacy workflows.
 - Backup/restore and incident runbooks.
 - Production-like deployment configuration.
 
 Exit: one real source can safely deliver events; security and operational gaps are documented and reviewed.
 
-## Phase 5 — Intelligence
+## Phase 6 — Intelligence (deterministic-first, ADR 0015)
 
-- Establish ETA baseline and dataset quality.
-- Add predictive ETA behind feature flag.
+Runs only after Phase 3–4 produce real movement history.
+
+- Establish baselines: ETA, demand, production rate, spoilage.
+- Add forecasting and spoilage-risk models only where they beat the baseline.
 - Add anomaly detection.
-- Evaluate risk scoring.
+- Add the read-only, propose-only AI advisor behind a feature flag, with budget cap and kill switch.
 - Add controlled natural-language analytics only if useful.
 
-Exit: model is measured against baseline and can be disabled safely.
+Exit: every model is measured against a baseline, can be disabled, and none can mutate fulfillment state.
 
-## Phase 6 — Scale and high availability
+## Phase 7 — Scale and high availability
 
 Only when measured need exists:
 

@@ -174,10 +174,25 @@ shipment with no location at all is only visible via `GET /shipments?freshness=u
 - `POST /shipments/:shipmentId/reroute` (Phase 3)
 - `GET /map/exceptions` (Phase 1.5 / Phase 3)
 - `GET /analytics/carriers`, `GET /analytics/exceptions` (Phase 3+)
-- `POST /simulations`, `POST /simulations/:id/{start,pause,resume,step,stop}` (Phase 3)
-- `POST /integrations/:provider/webhook` (Phase 4)
+- `POST /simulations`, `POST /simulations/:id/{start,pause,resume,step,stop}` (Phase 4)
+- `POST /integrations/:provider/webhook` (Phase 5)
 
 These planned routes are not permission to implement all routes at once. Each endpoint requires request/response schemas and authorization tests before mounting.
+
+### Planned fulfillment routes (Phase 3–4, ADR 0011/0012/0014)
+
+Shape only; each needs its own schema and authorization tests before mounting.
+
+- Catalogue: `GET|POST /products`, `GET|POST /product-categories`
+- Stock: `GET /hubs/:hubId/stock`, `POST /inventory/receipts`, `POST /inventory/adjustments`, `POST /inventory/write-offs`
+- Orders: `POST /orders`, `GET /orders/:orderId`, `POST /orders/:orderId/allocate`, `POST /orders/:orderId/cancel`
+- Returns: `POST /returns`, `POST /returns/:rmaId/inspect`, `POST /returns/:rmaId/close`, `POST /returns/:rmaId/deny`
+- Supply: `GET|POST /production-sites`, `GET|POST /reorder-policies`, `POST /replenishment/:id/{approve,reject}`
+- Capacity: `GET /hubs/:hubId/zones`
+- Analytics: `GET /analytics/fill-rate`, `GET /analytics/write-offs`, `GET /analytics/zone-utilisation`
+
+Stock reads return derived values and must state the ledger `asOf` time. No endpoint
+accepts a client-supplied absolute stock count; stock changes only through a movement.
 
 ### Data mode policy
 
@@ -202,6 +217,12 @@ These planned routes are not permission to implement all routes at once. Each en
 
 
 ## 3. WebSocket contract
+
+> **Status: proposal, not a locked decision.** Phase 2 has not chosen a transport yet
+> (Socket.IO vs SSE) — see `ARCHITECTURE.md` §1a and `WORKSTREAM_PHASE2_EVENTS.md` §2. This
+> section describes the Socket.IO option; the chosen transport must satisfy the same
+> authorization, cursor and resync guarantees. Do not implement against this section until the
+> transport ADR is recorded.
 
 Use Socket.IO rooms only after server-side authorization. Suggested room namespaces:
 - `org:{organizationId}` for authorized organization-wide operational events.

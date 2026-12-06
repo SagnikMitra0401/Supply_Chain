@@ -20,6 +20,47 @@ IDs are stable references for issues and tests.
 - FR-SH-06: Shipment event history is visible chronologically and includes event time, received time, source and location when available.
 - FR-SH-07: Unknown, stale, estimated, scanned and GPS-derived locations are visually distinguishable.
 - FR-SH-08: A shipment with no location must not be plotted at a fabricated default coordinate.
+- FR-SH-09: A shipment declares its `kind` (`transfer`, `delivery`, `return`) and, where applicable, its `orderId`, `fromHubId` and `toHubId` (ADR 0012).
+
+### Fulfillment: catalogue, stock and orders
+- FR-FUL-01: An authorized user can maintain a product catalogue with SKU, unit, storage zone, shelf life and whether the product is serialised.
+- FR-FUL-02: Stock is recorded only as immutable movements; on-hand, reserved and available quantities are derived from them (ADR 0011).
+- FR-FUL-03: A batch records its hub, zone, product, quantity, and, where applicable, lot code, serial code and expiry.
+- FR-FUL-04: Stock levels are never stored as an editable bare counter; any cached projection is rebuildable and reconciled against the ledger.
+- FR-FUL-05: A user with the inventory permission can record a receipt, adjustment or write-off, each producing a movement with an actor and reason.
+- FR-FUL-06: A movement that would make available quantity negative is rejected.
+- FR-FUL-07: An authorized user can place an order with a destination and one or more product lines and a requested delivery window.
+- FR-FUL-08: An authorized user can allocate an order line to a hub and batch, consuming a reservation.
+
+### Fulfillment: allocation, capacity and dispatch
+- FR-FUL-09: When the nearest hub cannot serve a line, the system evaluates other hubs and ranks candidates by distance, available stock, pooled capacity and batch freshness, and records the reason for the choice.
+- FR-FUL-10: An order line may be split across several hubs, producing several allocations and several transfer/delivery legs (ADR 0012).
+- FR-FUL-11: Pooled capacity is enforced per hub zone: an allocation, transfer or receipt that would exceed a zone's capacity is rejected or partially filled, never silently truncated (ADR 0014).
+- FR-FUL-12: Reservation is atomic; two concurrent requests cannot both reserve the last available unit.
+- FR-FUL-13: Abandoned reservations expire and release their stock after a configured timeout.
+- FR-FUL-14: Dispatch selects batches by FEFO for perishable products.
+- FR-FUL-15: A batch past its expiry is not allocatable and must be written off before it can leave the ledger.
+
+### Fulfillment: reverse logistics
+- FR-FUL-16: A return request produces an RMA with a structured reason code and a policy window captured at authorisation.
+- FR-FUL-17: Returning goods are received into quarantine, not available stock, and only become available after a recorded inspection and disposition.
+- FR-FUL-18: A return resolves to return (restock or write-off), exchange (a replacement fulfillment), or denial with a permanent close reason; there is no monetary refund.
+- FR-FUL-19: Inspection outcome (`saleable`, `repairable`, `scrap`) and disposition are recorded with the inspector and time.
+
+### Fulfillment: supply and replenishment
+- FR-FUL-20: A production site declares its region and a per-product weekly capacity and lead time.
+- FR-FUL-21: Production rate is time-varying through seasonal factors and explicit disruption/recovery events, and every rate change records its reason (ADR 0013).
+- FR-FUL-22: A reorder policy per hub and product proposes replenishment from production or a major hub when stock falls below the reorder point.
+- FR-FUL-23: Replenishment proposals use a straight-through policy: within-threshold requests are automated and sampled for later review; others require approval with a recommendation drawn from similar past cases (ADR 0015).
+- FR-FUL-24: The replenishment engine reads a single clock that supports an acceleration factor; real time is factor 1 (ADR 0013).
+
+### Requests and decisions (straight-through processing)
+- FR-STP-01: The system classifies each request type against an organization policy that defines eligibility, thresholds and sampling.
+- FR-STP-02: A request that satisfies its policy is auto-approved end to end and logged; one that does not is routed to an available user.
+- FR-STP-03: Every routed or escalated request carries an actionable reason code, never free text alone.
+- FR-STP-04: An escalated request shows a recommendation derived from similar previously resolved cases; the human decision is recorded and auditable.
+- FR-STP-05: A configurable sample of auto-approved requests is queued for later review to detect drift.
+
 
 ### Map and interaction
 - FR-MAP-01: The map is the primary operational workspace.
@@ -59,6 +100,8 @@ IDs are stable references for issues and tests.
 - FR-AN-06: Analytics are powered by documented MongoDB aggregation pipelines.
 - FR-AN-07: Expensive aggregates may be precomputed, with freshness metadata.
 - FR-AN-08: Every chart identifies its date range, timezone and data mode.
+- FR-AN-09: Fulfillment analytics show order fill rate, split-order rate, stockout rate, hub-zone utilisation and write-off rate.
+- FR-AN-10: Wastage (write-off) is reported by product, hub and region as a first-class supply/demand signal.
 
 ### Integrations
 - FR-INT-01: External carrier/GPS integrations are implemented behind provider adapters.
@@ -84,6 +127,10 @@ IDs are stable references for issues and tests.
 - NFR-OBS-02: Queue depth, processing latency, failures and WebSocket health are observable.
 - NFR-ACC-01: Essential operations are keyboard accessible and have non-map alternatives.
 - NFR-MAINT-01: Domain logic is separated from transport, persistence and provider adapters.
+- NFR-INT-01: Stock figures are reconstructable from the movement ledger; any projection can be rebuilt and reconciled.
+- NFR-INT-02: Reservation and capacity checks are atomic and correct under concurrent requests.
+- NFR-AI-01: No ML or LLM output may mutate fulfillment state directly; models advise and deterministic code decides (ADR 0015).
+- NFR-AI-02: Any external AI service is behind a feature flag with a budget cap, a kill switch and graceful degradation.
 
 ## 3. Initial measurable acceptance targets
 

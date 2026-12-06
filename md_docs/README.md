@@ -17,8 +17,9 @@
 |---|---|
 | `PROJECT.md` | Product purpose, users, goals, scope and success definition |
 | `AGENT_RULES.md` | Mandatory instructions for AI coding agents and contributors |
-| `WORKSTREAM.md` | Phase 1 M8 workstream plan and file-ownership rules |
-| `WORKSTREAM_PHASE2.md` | Phase 1 close-out (batch 2) workstream plan |
+| `WORKSTREAM.md` | Phase 1 M8 workstream plan and file-ownership rules (historical) |
+| `WORKSTREAM_PHASE2.md` | Phase 1 close-out (batch 2) workstream plan (historical) |
+| `WORKSTREAM_PHASE2_EVENTS.md` | **Current** Phase 2 event-pipeline workstream plan and batch ownership |
 | `docs/REQUIREMENTS.md` | Functional requirements and measurable quality requirements |
 | `docs/ARCHITECTURE.md` | System boundaries, components, deployment shape and key flows |
 | `docs/MAP_UX.md` | Map-first interaction model and map behaviour |
@@ -28,12 +29,26 @@
 | `docs/SECURITY_COMPLIANCE.md` | Threat model, security controls, privacy and compliance worklist |
 | `docs/TESTING.md` | Test strategy, failure drills, load tests and acceptance criteria |
 | `docs/DEPLOYMENT.md` | Local setup, environments, Vercel, Render and Atlas deployment |
-| `docs/AI_ML_ROADMAP.md` | Future predictive ETA, anomaly detection and AI assistant |
+| `docs/AI_ML_ROADMAP.md` | Deterministic-first ladder, future forecasting, anomaly detection and the read-only AI advisor |
 | `docs/ROADMAP.md` | Delivery phases and definition of done |
 | `docs/DESIGN_SYSTEM.md` | Visual language and interaction consistency |
 | `docs/DESIGN_GAPS.md` | Living design gap register with owners, criteria and status |
-| `docs/adr/` | Architecture Decision Records (`0001`–`0010`); one file per material decision |
+| `docs/adr/` | Architecture Decision Records (`0001`–`0015`); one file per material decision |
 | `docs/RESEARCH_REFERENCES.md` | Official documentation and external references checked during planning |
+
+## Fulfillment re-plan (2026-12-06)
+
+The product moved from a shipment viewer to a **fulfillment control tower**. Before
+implementing Phase 2 onward, read these decisions:
+
+- ADR 0011 — inventory is an append-only movement ledger; WMS and money boundaries.
+- ADR 0012 — an order is the aggregate; shipments are legs (`transfer`/`delivery`/`return`).
+- ADR 0013 — regional production with seasonal rates on one accelerated clock.
+- ADR 0014 — pooled hub-zone capacity and FEFO spoilage/write-off.
+- ADR 0015 — AI is an advisor, not an authority; deterministic-first ladder.
+
+The event pipeline (Phase 2) must be built against the full vocabulary in
+`EVENT_PIPELINE.md` §1a, not shipment-only.
 
 ## Source-of-truth rules
 

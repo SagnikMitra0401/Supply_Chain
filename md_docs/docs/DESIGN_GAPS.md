@@ -9,7 +9,7 @@ required by the current phase but is needed for the visual system to hold
 together.
 
 Closed gaps are kept, not deleted — they are the history of what the frontend
-applied. Status format is `**Status:** Closed|Open — 2026-12-05 — evidence`.
+applied. Status format is `**Status:** Closed|Deferred|Open — YYYY-MM-DD — evidence`.
 
 Owner tags:
 - `[F]` frontend stream (`frontend/**`, `MAP_UX.md`)
@@ -369,8 +369,12 @@ acknowledge/resolve are permission-gated and audited. Do not invent the
 workflow before the backend exposes the commands.
 **Closes:** PROJECT.md §4 (deferred exception workflow).
 
-**Status:** Open — 2026-12-05 — no `ExceptionPanel` or acknowledge/resolve
-component exists (grep of `frontend/src` finds only the status string).
+**Status:** Deferred — 2026-12-06 — formally deferred to **Phase 1.5** pending the backend
+`exception.acknowledge` / `exception.resolve` commands. No `ExceptionPanel` or
+acknowledge/resolve component exists yet (grep of `frontend/src` finds only the status
+string). The permission constants already exist in `backend/src/auth/permissions.js`, but no
+route or store method writes the transition. This is the **only** open `[F]` gap, and it
+does not block Phase 2.
 
 ## 27. `[F]` `aria-sort` duplicated on the header cell **and** the button — P0
 
@@ -621,25 +625,23 @@ so no CSS is uniquely orphaned.
 ## Summary
 
 Counts as of 2026-12-06, counted from the per-gap `**Status:**` lines (not
-carried over from an earlier total). "Open" includes the standing contract check
-(25) and the Phase 1.5 proposal (26).
+carried over from an earlier total). Three states are possible:
+**Closed**, **Deferred** (accepted out of the current phase with an owner and
+target), and **Open** (a real outstanding item).
 
-| Tag | Total | Closed | Open |
-|---|---|---|---|
-| `[F]` | 33 | 32 | 1 |
-| `[B]` | 1 | 0 | 1 |
-| `[F+B]` | 4 | 4 | 0 |
-| **Total** | **38** | **36** | **2** |
+| Tag | Total | Closed | Deferred | Open |
+|---|---|---|---|---|
+| `[F]` | 33 | 32 | 1 | 0 |
+| `[B]` | 1 | 0 | 0 | 1 |
+| `[F+B]` | 4 | 4 | 0 | 0 |
+| **Total** | **38** | **36** | **1** | **1** |
 
 P0 gaps: 1, 2, 3, 8, 13, 14, 17, 24, 27, 36. All P0 gaps are closed.
 
-Open `[F]`: 26 (exception surface, Phase 1.5 proposal — deferred, not a Phase 1
-defect). Open `[B]`: 25 (standing contract check — a guard, not a defect).
-There is no open `[F+B]` gap.
+- **Deferred `[F]`**: 26 (exception surface) — formally deferred to Phase 1.5; it needs
+  backend `exception.acknowledge`/`exception.resolve` commands before the UI can exist.
+- **Open `[B]`**: 25 (standing analytics-contract guard) — a guard, not a defect.
 
-Open `[F]`: 26 (exception surface, Phase 1.5), 28 (sort announcement), 29
-(off-scale `10px` spacing), 30 (simulation banner for All modes), 32 (contrast
-test), 33 (chart-state test), 36 (typography floor), 37 (hard-coded `rgba`
-outside `:root`), 38 (orphan `SessionBar.jsx`). Open `[B]`: 25 (standing
-contract check). Open `[F+B]`: 34 (location-freshness filter — backend
-parameter plus UI control; exception is handled by `status=exception`).
+There is **no open `[F]` or `[F+B]` defect**. The previous revision of this summary wrongly
+still listed gaps 28, 29, 30, 32, 33, 34, 36, 37 and 38 as open; each was closed on review
+on 2026-12-06 and their `Status` lines above are authoritative.

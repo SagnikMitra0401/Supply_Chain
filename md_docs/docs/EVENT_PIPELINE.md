@@ -30,6 +30,30 @@ Illustrative shape (not a final API schema):
 
 Payload is illustrative. Validate with a versioned schema. Do not trust a client-provided organization ID, source identity or mode without server-side authentication/authorization.
 
+### 1a. Full event vocabulary (Phase 2 must cover all of these)
+
+The pipeline is built once, against the vocabulary the product needs — not against
+`shipment.*` only, because fulfillment cannot be retrofitted without a schema
+version bump (ADR 0011, ADR 0012). Namespaced event types:
+
+- `shipment.created`, `shipment.status_changed`, `shipment.carrier_assigned`, `shipment.note_added`, `shipment.location_updated`
+- `order.placed`, `order.allocated`, `order.partially_allocated`, `order.fulfilled`, `order.cancelled`
+- `inventory.received`, `inventory.reserved`, `inventory.reservation_released`, `inventory.dispatched`, `inventory.transferred`, `inventory.written_off`, `inventory.adjusted`
+- `batch.expired`, `batch.at_risk`
+- `transfer.dispatched`, `transfer.received`
+- `return.requested`, `return.approved`, `return.received`, `return.inspected`, `return.closed`, `return.denied`
+- `replenishment.proposed`, `replenishment.approved`, `replenishment.rejected`
+- `production.rate_changed`, `production.disruption_started`, `production.disruption_recovered`
+- `capacity.threshold_reached`, `capacity.exceeded`
+
+Rules:
+- Every stock change is expressed as a movement event whose payload names the
+  `movementId`, so the ledger and the event stream cannot diverge.
+- Events carry `effectiveAt` (clock-aware) in addition to `occurredAt` and
+  `receivedAt`, because the replenishment engine may run on an accelerated clock (ADR 0013).
+- A return event chain is terminal: `return.closed` and `return.denied` are the
+  only end states, and neither may be followed by another event for the same RMA.
+
 **Phase 1 status.** Only the operator path is implemented: a shipment mutation writes a
 `trackingEvents` document synchronously in its MongoDB transaction
 (`appendEvent` in `backend/src/store/shipments.js`). There is no carrier/GPS ingestion,
@@ -110,6 +134,7 @@ Dead-letter records must support:
 Provide a restricted maintenance command to:
 - Replay a selected event range or shipment.
 - Rebuild a shipment snapshot from accepted event history.
+- **Rebuild stock projections by re-folding `inventoryMovements` (ADR 0011).**
 - Recompute derived analytics.
 - Run in dry-run mode first.
 - Emit audit/maintenance logs.
@@ -122,6 +147,8 @@ Replay must be idempotent and must not resend customer/carrier notifications unl
 Simulation generator creates canonical events and submits them through the same validation/processing pathway. Simulation mode is assigned server-side from the scenario context.
 
 Simulation must not invoke live provider adapters. Use a deterministic random seed when repeatability is required.
+
+Simulation and live share **one clock** (ADR 0013). A scenario accelerates time; real operation runs the clock at factor 1. The event envelope carries `effectiveAt` from that clock so a replayed scenario and a real run produce the same derived stock. A simulated order must never allocate from a live batch: mode is enforced on the ledger key as well as on the order.
 
 ## 10. Backpressure
 

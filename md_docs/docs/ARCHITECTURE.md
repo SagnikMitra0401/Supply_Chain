@@ -13,6 +13,28 @@ Use a **modular monolith** for the first release:
 
 This keeps deployment and debugging approachable while preserving clear module boundaries. Extract services only when independent scaling, security isolation or team ownership justifies it.
 
+### 1a. Open infrastructure decisions (Phase 2 — not yet settled)
+
+The bullets below name Socket.IO, BullMQ, Redis and a separate worker because that was the
+planning intent. **Four decisions are still open and must be recorded as ADRs before Phase 2
+implementation starts.** Until then, treat Socket.IO/BullMQ/worker as *the default proposal*,
+not a locked choice:
+
+1. **Transport** — Socket.IO vs Server-Sent Events. Delivery is currently read-only fan-out;
+   SSE is one-way and simpler, Socket.IO buys bidirectional messaging we may not need.
+2. **Redis provisioning** — Docker is unavailable on the development machine. Choose a local
+   `redis-server`, a free managed tier, or install Docker. No paid service without approval
+   (`AGENT_RULES.md` §9).
+3. **Operator write path** — keep synchronous transactional writes and *also* enqueue a
+   notification, or move operator mutations to outbox-driven processing (ADR 0003 constrains
+   correctness, not the migration path).
+4. **Outbox relay host** — run the relay inside the API process, or create a separate
+   `backend/src/worker.js` entry point.
+
+Current verified state: **no Redis, BullMQ, Socket.IO or worker exists in the codebase, and
+Redis is not configured anywhere.** See `WORKSTREAM_PHASE2_EVENTS.md` §2 for the decision
+owners and blocking order.
+
 ## 2. Logical components
 
 ### Frontend
@@ -48,6 +70,7 @@ For a free-tier demonstration where a separate Render background worker is unava
 
 ### Persistence
 - MongoDB Atlas: organizations, users, shipments, tracking events, outbox, carriers, hubs, audit records, scenario metadata and aggregate snapshots.
+- **Fulfillment (Phase 3+): product catalogue, stock batches, the inventory movement ledger, orders, allocations, returns, production sites, seasonal factors and reorder policies (`DATA_MODEL.md`).**
 - Redis: BullMQ queue state, short-lived cache, rate-limit counters and Socket.IO adapter if/when multiple backend instances are deployed.
 - Redis is not the authoritative event store.
 - Do not add PostgreSQL in the MVP. Revisit only for a concrete relational workload.
@@ -73,6 +96,17 @@ All provider-specific code is isolated behind interfaces so providers can be rep
 9. On reconnect, client requests events after its last acknowledged event cursor.
 
 If MongoDB transaction support is unavailable in a chosen environment, do not silently fall back to a non-atomic dual write. Use a documented alternative and add reconciliation tests.
+
+## 3a. Fulfillment flow (Phase 3+)
+
+1. A customer order is placed with a destination and one or more product lines.
+2. The allocation step ranks candidate hubs by distance, available stock, pooled zone capacity and batch freshness, and records the reason for each choice (`allocation.score`, `allocation.reason`).
+3. When no single hub can serve a line, the order splits across hubs; each split becomes an allocation with its own reservation.
+4. Reservations are committed atomically against the ledger; a movement that would oversell is rejected.
+5. Each transfer (hub → hub) and delivery (hub → consumer) is a shipment leg; legs publish through the same event pipeline and appear on the map.
+6. Dispatch chooses batches by FEFO for perishable products.
+7. Stock is never a counter: on-hand, reserved and available are folded from `inventoryMovements`, and a reconciliation job can rebuild them (ADR 0011).
+8. Returns enter quarantine and only re-enter available stock after inspection and disposition (ADR 0014).
 
 ## 4. Consistency model
 

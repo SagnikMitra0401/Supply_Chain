@@ -7,11 +7,26 @@
 Classify at minimum:
 - Public: marketing and public product information.
 - Internal: operational metrics not identifying individuals.
-- Confidential: shipment references, business routes, carrier contracts and operational events.
-- Personal data: names, phone numbers, email addresses, delivery addresses, driver identifiers and location data linked to a person.
+- Confidential: shipment references, business routes, carrier contracts and operational events; **stock levels, production rates, supplier and hub network topology, allocation decisions and write-off data.**
+- Personal data: names, phone numbers, email addresses, delivery addresses, driver identifiers and location data linked to a person; **customer order destinations and recipient details are the first personal data introduced by fulfillment.**
 - Secrets: passwords, tokens, API keys, signing keys and encryption keys.
 
 Do not collect precise driver location unless necessary for a defined operational purpose. Explain collection and access. Avoid retaining location trails longer than needed.
+
+### 1a. Customer order data (fulfillment)
+
+A `customerOrders.destination` contains a delivery address, which is personal data.
+
+- Collect only what is needed to deliver: a delivery point and the minimum recipient
+  contact for the carrier.
+- The inventory movement ledger, analytics and the AI tool layer must never carry
+  customer identifiers. They key on `orderId`, not on a person.
+- When an order is closed and its retention period ends, or on a valid deletion
+  request, scrub the destination address and recipient while keeping the
+  non-identifying fulfillment facts the ledger and analytics need.
+- A return (RMA) may hold a pickup address; apply the same minimization and retention.
+- An external AI service must not receive raw customer addresses; pass aggregates or
+  pseudonymous references (ADR 0015, `AI_ML_ROADMAP.md` §5).
 
 ## 2. Authentication and authorization
 
@@ -74,6 +89,10 @@ Audit at least:
 - Role and membership changes.
 - Active-organization switches (`organization.active_changed`, resource type `organization`).
 - Shipment creation, reassignment, rerouting and exception resolution.
+- **Order placement, allocation, split decisions (with the ranking reason), and cancellation.**
+- **Every inventory movement: receipt, adjustment, reservation, dispatch, transfer and write-off, with actor and reason.**
+- **Return authorisation, inspection outcome and final disposition; a denial closes the RMA permanently.**
+- **Replenishment approval/rejection and automatic approvals that fall in the review sample.**
 - Integration credential changes.
 - Simulation start/stop and destructive reset.
 - Data export and deletion requests.

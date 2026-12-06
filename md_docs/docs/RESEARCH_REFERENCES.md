@@ -59,3 +59,36 @@ Render's free-service documentation states that free web services spin down afte
 - OpenBoxes: https://github.com/openboxes/openboxes
 
 Study their product concepts and open-source workflows. Do not copy proprietary UI, code or branding.
+
+## Returns, reverse logistics and fulfillment modelling (checked 2026-12-06)
+
+- India Consumer Protection (E-Commerce) Rules, 2020 — seller obligations on returns, refunds, grievance officer (Rule 4, 6, 7): summary review at
+  https://lexfolio.in/ecommerce-rules-2020-seller-obligations-returns-refund/
+  Key points relied on: no statutory return window (merchant sets and must disclose it); cannot refuse
+  returns for defective, spurious, not-as-described or late goods; complaints acknowledged within 48h
+  and resolved within one month; refunds for defective goods within the stated period or 30 days
+  (Consumer Protection Act §2(47)(viii)). This is a planning reference, not legal advice.
+- Return windows by category in practice: https://zlash.ai/guides/post-purchase-intelligence/return-windows-explained
+  Category norms used for policy defaults: grocery/perishables damage-only 24–48h; apparel 7–30 days;
+  electronics 7–10 days; perishables non-returnable except defect.
+- GS1 US, best practice for saleable returns (RMA/RGA, quarantine, disposition): https://documents.gs1us.org/adobe/assets/deliver/urn:aaid:aem:3d6c454f-5826-4b95-9e2a-7c290ba91975/GS1-US-Best-Practice-Guidance-for-the-Handling-of-Saleable-Return-Transactions.pdf
+- Reverse logistics / RMA process (authorise → receive to quarantine → inspect → dispose): https://www.returnpro.com/resources/blog/reverse-logistics-process-step-by-step
+- FEFO/FIFO and shelf-life handling for perishables, contamination controls on returns: https://sgsystemsglobal.com/glossary/returns-rma-reverse-logistics-quality
+  Design consequences: returns land in quarantine, never directly available; FEFO drives dispatch;
+  spoilage is a write-off movement with a reason.
+
+## Straight-through processing and change classification (checked 2026-12-06)
+
+- ITIL standard change (low-risk, pre-authorised, routine) vs normal change: https://www.atlassian.com/itsm/change-management/types
+- Straight-through processing (auto-approve eligible cases, route exceptions with reason codes, sample auto-approved work): https://zephior.com/glossary/straight-through-processing
+- STP exception routing and late-review sampling: https://docs.appian.com/suite/help/26.10/aidc-4.3/risk-tolerance.html
+  Design consequence: "simple" is an up-front eligibility rule, not a post-hoc judgement; every exception
+  carries a reason code; a fraction of auto-approvals is sampled for review (ADR 0015).
+
+## Production and capacity modelling (checked 2026-12-06)
+
+- Theory of constraints — system throughput is set by the bottleneck: https://hpc-portal.eu/sites/default/files/content-document/Capacity-and-resource-planning-and-scheduling-in-manufacturing-processes_0.pdf
+- MRP/APS: finite-capacity scheduling is complex and NP-hard; number of modelled bottlenecks is not critical for useful planning: https://easychair.org/publications/preprint/tr7j/open
+- Planned lead times as a control mechanism in MRP/DRP: https://lgoreview.mit.edu/how-to-think-about-planned-lead-times
+  Design consequence: model a production site as regional capacity + lead time, not machines; leave room
+  to grow into bottleneck modelling later (ADR 0013).
