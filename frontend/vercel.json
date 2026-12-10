@@ -1,0 +1,16 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://supply-chain-ojxz.onrender.com/api/:path*"
+    },
+    {
+      "source": "/ready",
+      "destination": "https://supply-chain-ojxz.onrender.com/ready"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
