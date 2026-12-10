@@ -4119,6 +4119,18 @@ w switch (Shipments / Zones) - ADR 0019 */
   border-radius: var(--radius-chip);
 }
 
+/* Tracing: one leg per table row, so a package is read left to right instead
+   of one long line of separators. The journey and the order legs share it. */
+.fulfillment__legs {
+  max-height: 260px;
+}
+
+.fulfillment__leg-sub {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+}
+
 .fulfillment__reason {
   margin: 3px 0 0;
   font-size: var(--font-caption);

@@ -94,11 +94,18 @@ export function destinationZoneLabel(zone) {
 }
 
 // One leg's route in words: where it starts, where it goes. A delivery leg
-// ends at the customer, so it must not read as a hub name.
+// ends at the customer, so it must not read as a hub name. The journey resource
+// embeds the hubs, the order resource carries only ids, and either can arrive
+// alone, so the embedded hub is the second source for a name.
 export function legRoute(leg, hubById = new Map()) {
-  const from = placeLabel(hubById.get(leg?.fromHubId)) ?? leg?.fromHub?.name ?? '—';
-  const to = leg?.toHubId
-    ? (placeLabel(hubById.get(leg.toHubId)) ?? 'another hub')
-    : 'customer';
+  const from =
+    placeLabel(hubById.get(leg?.fromHubId)) ??
+    placeLabel(leg?.fromHub) ??
+    leg?.fromHub?.name ??
+    '—';
+  if (!leg?.toHubId && !leg?.toHub) return `${from} → customer`;
+
+  const to =
+    placeLabel(hubById.get(leg?.toHubId)) ?? placeLabel(leg?.toHub) ?? 'another hub';
   return `${from} → ${to}`;
 }

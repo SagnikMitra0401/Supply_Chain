@@ -184,26 +184,117 @@ with `--apply`.
 
 ### N7 — Zone boundaries and replenishment ⏳ partially implemented
 
-- **Analytics done (2026-12-09):** `GET /api/v1/analytics/network`
-  (`hubToHubVolumeByPair`) counts transfer legs per hub pair with the hub names joined,
-  and reports `coverage: { hubsWithoutZone, zonesWithoutMajor }`. The analytics drawer
-  shows both. Proof: `backend/test/analytics/analytics-api.test.js` (pair volume, window,
-  organization scope, both gaps) and `frontend/test/components/analyticsStates.test.jsx`.
-- **Still planned:** optional GeoJSON polygon on `networkZones`; destination zone resolved
-  by containment, nearest major only as a fallback (ADR 0020 §6).
-- **Still planned:** replenishment suggestions follow the hierarchy: major → minor,
-  major → satellite parent link only; no minor ↔ minor suggestion can be produced.
-- **Still planned:** satellite exceptions in analytics.
-- Proof still owed: domain test with a polygon containing/excluding points; suggestion
-  query never returns a cross-zone minor source.
+**Goal:** the destination zone is a fact, not a nearest-major guess, and every replenishment
+edge is legal by the hierarchy itself, not by a caller's good behaviour. Three slices, in
+this order. Each slice lands with its docs and its proof; do not start the next one first.
 
-**Exit:** bounds are explicit, and every replenishment edge is legal by construction.
+**Already done (2026-12-09):** `GET /api/v1/analytics/network` (`hubToHubVolumeByPair`)
+counts transfer legs per hub pair with hub names joined and reports
+`coverage: { hubsWithoutZone, zonesWithoutMajor }`. The analytics drawer shows both. Proof:
+`backend/test/analytics/analytics-api.test.js` and `frontend/test/components/analyticsStates.test.jsx`.
+
+#### N7a — Zone boundary polygons
+
+- `networkZones.boundary`: optional GeoJSON `Polygon`, `null` means "no boundary set".
+  Accept it on `POST /network-zones` and `PATCH /network-zones/:zoneId`, validate it in
+  `backend/src/domain/network.js` (closed ring, at least four positions, first equals last,
+  lon/lat in range, no ring crossing itself), and add a `2dsphere` index. The resource
+  returns the ring unchanged, plus `hasBoundary`.
+- Destination zone: `planOrderLegs` resolves the zone by point-in-polygon over the zones
+  with a boundary. Nearest major stays as the fallback, and the plan records which rule it
+  used (`zoneBasis: 'boundary' | 'nearestMajor'`) so the reason is visible, not guessed.
+- `zoneOfHub` and the `coverageRadiusKm` check stay as they are; a polygon narrows the
+  destination, it does not replace hub coverage.
+- Overlapping polygons must be refused at write time per organization, because two zones
+  that both contain a destination make the plan ambiguous.
+- UI: Network tab draws the boundary as a token-coloured outline, and the order detail
+  names the rule it used.
+- Docs: ADR 0020 §6, `DATA_MODEL.md` (`networkZones`), `API_REALTIME.md`, `MAP_UX.md`.
+- Proof: domain test with a point inside, a point outside, a boundary point, and a zone
+  with no polygon; API test that a destination inside a polygon plans the leg chain of that
+  zone; map test that the outline is drawn from the resource.
+
+#### N7b — Hierarchy-only replenishment
+
+- Read model, no new collection: `GET /api/v1/inventory/replenishment-suggestions?hubId=`
+  answers `{ suggestions: [{ fromHubId, toHubId, productId, quantity, reason, basis }] }`
+  for the active organization and one destination hub, derived from stock levels and hub
+  roles.
+- Legal edges only: major → minor in the same zone, major → satellite through its
+  `parentHubId`. A minor is never a source for another minor, for a major or for a
+  satellite, and no edge crosses a zone boundary. A destination hub with no legal source
+  answers an empty list plus a reason (`NO_MAJOR_IN_ZONE`, `SOURCE_OUT_OF_STOCK`), never a
+  chain that invents capacity.
+- Quantity comes from the destination's shortfall against its threshold, capped by the
+  source's available stock and the transfer service's `capacityUnits` when the service is
+  named. The response states the basis in words so the operator can check it.
+- UI: Inventory tab shows suggestions for the selected hub with the reason and an action
+  that pre-fills a transfer, not one that dispatches silently.
+- Docs: ADR 0014/0020 consequences, `API_REALTIME.md`, `MAP_UX.md`, `DATA_MODEL.md`
+  (says there is no stored suggestion).
+- Proof: domain test over the full legality matrix (every role pair, same and other zone,
+  satellite parent) and an API test that a cross-zone or minor-to-minor edge is impossible
+  to obtain.
+
+#### N7c — Satellite exceptions in analytics
+
+- Extend `GET /api/v1/analytics/network` with exceptions grouped per satellite and its
+  parent major, and with `coverage.hubsWithoutParent`.
+- UI: the analytics drawer gains one satellite section, exception first.
+- Proof: API test for grouping, organization scope and the new coverage gap; component
+  test for the empty and populated states.
+
+**Non-goals:** no automatic transfer creation, no suggestions stored, no AI ranking
+(ADR 0015 keeps AI as an advisor), no change to the ledger or to simulation isolation.
+
+**Exit:** bounds are explicit, the plan names the rule it used, and every replenishment
+edge is legal by construction.
+
+**Verification:** `cd backend && npm test`, `cd frontend && npm test && npm run lint &&
+npm run build`, plus the browser walk below with a polygon zone, a suggestion list and the
+satellite analytics section.
 
 ### N8 — Documentation and coverage close-out ⏳ ongoing with each slice
 
 - ADR index, ROADMAP phase status, PROJECT scope bullets, DATA_MODEL, API_REALTIME,
   EVENT_PIPELINE and MAP_UX are updated in the same change as the slice.
 - The coverage matrix below is re-scored at each slice exit, never in advance.
+
+### N9 — Tracing and activity UI (proposal, next build)
+
+N4-era work already made one leg one table row in the journey and the order legs, so a
+package is read left to right. The rest of the tracing surface is a full slice, not a
+one-session edit: it touches the shell, the map, the order and shipment panels at once.
+Common tracking dashboards (carrier portals, 3PL control towers) settle on the same four
+ideas, and this project has the data for all four.
+
+1. **One search box for any reference.** Today the filter bar searches shipments only, so
+tracking an order number means opening the Orders tab first. Search should answer with the
+order, its legs, the customer reference and the SKU lines, and select the match across
+tabs. Needs a small resolver on the existing list endpoints; no new collection.
+2. **One timeline per package.** The shipment panel has events and audit; the order has
+   stages and legs. Show both in one chronological strip with `relative time` and the
+   absolute time on hover, and mark gaps where a promised time passed without an event.
+   The merge helper in `frontend/src/realtime/merge.js` is the natural base.
+3. **A route strip above the detail.** `origin → hub (zone) → hub (zone) → customer`, with
+   the open leg highlighted and each hop's part count. It replaces reading a list to find
+   "where is it now"; the data already exists in `journey.legs` and `queueRoute`.
+4. **Activity across the network.** One feed sorted exception first, then late, then new:
+   shipments opened, legs received, exceptions raised, and orders placed. It reuses the
+   analytics range and the exception panel, so no new endpoint is needed for a first version.
+
+The slice also covers saved filters ("my exceptions") and the scan/keyboard entry path for
+a reference. Every step keeps the design tokens, the map-first rule (ADR 0004) and the
+simulation isolation; no new dependency. Update `docs/MAP_UX.md` and `docs/REQUIREMENTS.md`
+in the same edit, and prove each step with a component test plus the existing browser click
+walk in this document.
+
+**Checked in the browser (2026-12-10):** the journey table reads in one direction at
+1440 px and still fits inside its own scroll box at 760 px and 420 px; the page never
+scrolls sideways. The check found one defect and it is fixed: the legs were listed twice,
+and the lower copy had no hop or part. The journey is now the only leg table, and
+**Order legs** appears only when the journey read fails, with a sentence saying the hop
+position is missing.
 
 ## Phase-coverage matrix
 

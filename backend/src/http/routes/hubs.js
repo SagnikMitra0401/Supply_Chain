@@ -11,7 +11,7 @@ import { parseMode } from '../../domain/inventory.js';
 import { activeOrganizationId } from '../activeOrganization.js';
 import { toHubResource } from '../resources/hubs.js';
 import { toStockLevelResource, toBatchResource } from '../resources/stock.js';
-import { toStorageAreaResource } from '../resources/storageAreas.js';
+import { toStorageAreaListResponse } from '../resources/storageAreas.js';
 
 export function createHubsRouter({ config, db, rateLimit }) {
   const authStore = createAuthStore(db);
@@ -69,15 +69,9 @@ export function createHubsRouter({ config, db, rateLimit }) {
   const listJoinedStorageAreas = async (req, res) => {
     const organizationId = activeOrganizationId(req);
     const rows = await store.listStorageAreasForHub({ organizationId, hubId: req.params.hubId });
-    // Only an empty list can hide an unmigrated database (see storageAreas.js).
-    const legacy = rows.length === 0 ? await store.legacyState() : { required: false };
-    res.json({
-      storageAreas: rows.map(toStorageAreaResource),
-      migrationRequired: legacy.required,
-      migrationHint: legacy.required
-        ? 'This database still holds the old zone collections. Run backend/scripts/migrate-storage-areas.js --apply before using storage areas.'
-        : null,
-    });
+    // Only an empty list can hide an unmigrated database (see the list route).
+    const legacy = rows.length === 0 ? await store.legacyState() : null;
+    res.json(toStorageAreaListResponse(rows, legacy));
   };
 
   router.get(

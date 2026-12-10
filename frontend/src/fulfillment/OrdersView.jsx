@@ -54,12 +54,81 @@ function OrderStateChip({ order }) {
 
 // A hop can leave as several legs when the service's capacity is smaller than
 // the quantity (workstream N4); the part is what the operator actually handles.
-function partLabel(shipment) {
-  const units = shipment.quantity != null ? `${shipment.quantity} units` : null;
-  const part =
-    shipment.partCount > 1 ? `part ${shipment.partIndex}/${shipment.partCount}` : null;
-  if (part && units) return `${part} · ${units}`;
-  return part ?? units ?? 'leg';
+function position(leg) {
+  if (leg.hopIndex == null || !leg.hopCount) return '—';
+  return `${leg.hopIndex + 1}/${leg.hopCount}`;
+}
+
+function partPosition(leg) {
+  if (!(leg.partCount > 1)) return '—';
+  return `${leg.partIndex}/${leg.partCount}`;
+}
+
+function dueLabel(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+}
+
+// Tracing reads in one direction: one leg per row, destination first, then its
+// position in the hop, its units and whether it has arrived. The journey and the
+// order legs use the same table so a package reads the same way in both places.
+function LegTable({ legs, hubById, canWrite, busy, onReceive = null }) {
+  return (
+    <div className="fulfillment__table-wrap fulfillment__legs">
+      <table className="fulfillment__table">
+        <thead>
+          <tr>
+            <th scope="col">Leg</th>
+            <th scope="col">Route</th>
+            <th scope="col">Hop</th>
+            <th scope="col">Part</th>
+            <th scope="col">Units</th>
+            <th scope="col">Status</th>
+            <th scope="col">Due</th>
+            {onReceive ? (
+              <th scope="col">
+                <span className="visually-hidden">Action</span>
+              </th>
+            ) : null}
+          </tr>
+        </thead>
+        <tbody>
+          {legs.map((leg) => (
+            <tr key={leg.id}>
+              <td>
+                <span className="fulfillment__mono">{leg.reference}</span>
+                <span className="fulfillment__leg-sub">
+                  {leg.kind}
+                  {leg.serviceLevel ? ` · ${leg.serviceLevel}` : ''}
+                </span>
+              </td>
+              <td>{legRoute(leg, hubById)}</td>
+              <td>{position(leg)}</td>
+              <td>{partPosition(leg)}</td>
+              <td>{leg.quantity != null ? leg.quantity : '—'}</td>
+              <td>{leg.status}</td>
+              <td>{dueLabel(leg.expectedDeliveryAt)}</td>
+              {onReceive ? (
+                <td>
+                  {leg.kind === 'transfer' && leg.status !== 'delivered' && canWrite ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      disabled={busy}
+                      onClick={() => onReceive(leg)}
+                    >
+                      Receive
+                    </button>
+                  ) : null}
+                </td>
+              ) : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export default function OrdersView({
@@ -84,8 +153,6 @@ export default function OrdersView({
 
   const selected = orders.find((order) => order.id === selectedId) ?? null;
   const legs = selected?.shipments ?? [];
-  const serviceCode = (serviceId) =>
-    (serviceId ? services.find((service) => service.id === serviceId)?.code : null) ?? null;
   // ADR 0022 §3: a hub is read with its zone, in the queue as well as in the
   // order detail, so a cross-zone order is recognisable without opening it.
   // The labels come from the network overview, which is the geographic network
@@ -826,39 +893,13 @@ export default function OrdersView({
               ) : null}
 
               {journey.legs.length ? (
-                <ul className="fulfillment__allocations">
-                  {journey.legs.map((leg) => (
-                    <li key={leg.id} className="fulfillment__allocation">
-                      <span className="fulfillment__mono">{leg.reference}</span>{' '}
-                      <span className="fulfillment__muted">
-                        {leg.hopIndex != null && leg.hopCount
-                          ? `hop ${leg.hopIndex + 1}/${leg.hopCount} · `
-                          : ''}
-                        {leg.partCount > 1 ? `part ${leg.partIndex}/${leg.partCount} · ` : ''}
-                        {leg.quantity != null ? `${leg.quantity} units · ` : ''}
-                        {leg.kind} · {leg.status} · {placeLabel(leg.fromHub) ?? '—'}
-                        {leg.toHub ? ` → ${placeLabel(leg.toHub)}` : ' → customer'}
-                        {leg.serviceLevel ? ` · ${leg.serviceLevel}` : ''}
-                        {serviceCode(leg.transportServiceId)
-                          ? ` · ${serviceCode(leg.transportServiceId)}`
-                          : ''}
-                        {leg.expectedDeliveryAt
-                          ? ` · due ${new Date(leg.expectedDeliveryAt).toLocaleString()}`
-                          : ''}
-                      </span>
-                      {leg.kind === 'transfer' && leg.status !== 'delivered' && canWrite ? (
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          disabled={busy}
-                          onClick={() => runReceive(leg)}
-                        >
-                          Receive
-                        </button>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+                <LegTable
+                  legs={journey.legs}
+                  hubById={hubById}
+                  canWrite={canWrite}
+                  busy={busy}
+                  onReceive={runReceive}
+                />
               ) : (
                 <p className="detail__empty">No legs yet. Dispatch creates the first leg.</p>
               )}
@@ -889,20 +930,21 @@ export default function OrdersView({
             </tbody>
           </table>
 
-          {selected.shipments?.length ? (
+          {/* The journey table already lists every leg with its hop and part, so
+              the order's own legs are only a fallback when that read fails. */}
+          {!journey && selected.shipments?.length ? (
             <>
               <h4 className="fulfillment__subhead">Order legs</h4>
-              <ul className="fulfillment__allocations">
-                {selected.shipments.map((shipment) => (
-                  <li key={shipment.id} className="fulfillment__allocation">
-                    <span className="fulfillment__mono">{shipment.reference}</span>{' '}
-                    <span className="fulfillment__muted">
-                      {partLabel(shipment)} · {shipment.kind} · {shipment.status} ·{' '}
-                      {legRoute(shipment, hubById)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <p className="fulfillment__muted">
+                The journey could not be read, so these are the order's legs without their
+                hop position.
+              </p>
+              <LegTable
+                legs={selected.shipments}
+                hubById={hubById}
+                canWrite={canWrite}
+                busy={busy}
+              />
             </>
           ) : null}
 

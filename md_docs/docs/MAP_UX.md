@@ -162,9 +162,12 @@ areas** tab is the pooled-capacity area of ADR 0019 (renamed from "Zones" by N6)
   Each leg records the hub's coordinates as an operator-reported position, so it plots at the
   hub immediately. The order map draws every leg's hub → destination line (indicative,
   dashed) and, while legs are drawn, the legend carries a Routes group naming that line. The
-  order detail's **Order legs** list gives each leg's reference, hop position, kind, status,
-  `from hub (zone) → hub (zone)` or `→ customer` and its service; the same legs
-  appear in the normal shipment workspace for tracking.
+  order detail's journey table gives each leg one row: reference and kind,
+  `from hub (zone) → hub (zone)` or `→ customer`, hop and part position, units, status and
+  due time. One row per leg reads left to right, so a package is traced down the table
+  instead of through one long line of separators. The legs are listed once, in the journey;
+  **Order legs** appears only when the journey read fails, and then says that the hop
+  position is missing. The same legs appear in the normal shipment workspace for tracking.
 - **Cancel** releases open holds and allocated commitments. A dispatched order cannot be
   cancelled; the API returns `409 ORDER_CLOSED`.
 - Write actions are permission-gated; readers see the same evidence with controls disabled
@@ -176,10 +179,10 @@ areas** tab is the pooled-capacity area of ADR 0019 (renamed from "Zones" by N6)
   with their timestamps, and a **Source hubs** / **Destination zone** block that names each
   hub with its zone and role (`Pune Ambient (West) · minor`) and states the destination
   zone with its major (`West · major Pune Major`, or that no zone covers the destination),
-  plus every leg with its promised time. Each leg row is the order's own document: hop
-  position, kind, status, `from hub (zone) → hub (zone)` or `→ customer`, service level,
-  pinned transport code and promise. A dispatched order reads "dispatched", not
-  "delivered" (ADR 0022).
+  plus every leg with its promised time. Each leg is one table row and is the order's own
+  document: reference with kind and service level, status, `from hub (zone) → hub (zone)` or
+  `→ customer`, hop position, part position, units and promise, with a **Receive** action on
+  an open transfer. A dispatched order reads "dispatched", not "delivered" (ADR 0022).
 - Placing a hub chooses the role for you where the API leaves no choice: a zone with no major
   yet promotes the hub to major instead of offering a minor placement that would be refused.
 - The queue row shows `stage · percent` from the same derivation; no progress is stored on

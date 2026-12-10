@@ -6,7 +6,7 @@ import { PERMISSIONS } from '../../auth/permissions.js';
 import { createStorageAreaStore } from '../../store/storageAreas.js';
 import { createInventoryStore } from '../../store/inventory.js';
 import { activeOrganizationId } from '../activeOrganization.js';
-import { toStorageAreaResource } from '../resources/storageAreas.js';
+import { toStorageAreaResource, toStorageAreaListResponse } from '../resources/storageAreas.js';
 
 // ADR 0019: storage areas are organization-owned and hubs join them explicitly.
 export function createStorageAreasRouter({ config, db, rateLimit }) {
@@ -21,17 +21,10 @@ export function createStorageAreasRouter({ config, db, rateLimit }) {
   router.get('/', requirePermission(PERMISSIONS.STORAGE_AREA_READ), async (req, res) => {
     const organizationId = activeOrganizationId(req);
     const rows = await store.list({ organizationId });
-    // The guard can only matter when the list is empty: an organization with
-    // storage areas proves the migration ran, so a normal request does not pay
-    // for the collection probes.
-    const legacy = rows.length === 0 ? await store.legacyState() : { required: false };
-    res.json({
-      storageAreas: rows.map(toStorageAreaResource),
-      migrationRequired: legacy.required,
-      migrationHint: legacy.required
-        ? 'This database still holds the old zone collections. Run backend/scripts/migrate-storage-areas.js --apply before using storage areas.'
-        : null,
-    });
+    // The guard can only matter when the list is empty: rows prove the migration
+    // ran, so a normal request pays for no extra queries.
+    const legacy = rows.length === 0 ? await store.legacyState() : null;
+    res.json(toStorageAreaListResponse(rows, legacy));
   });
 
   router.post(
