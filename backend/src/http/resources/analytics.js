@@ -47,4 +47,27 @@ export function toThroughputResource({ days, window, now, filters }) {
   };
 }
 
+// N7: hub-to-hub volume and the coverage gaps. Ids stay strings so the client
+// can compare them with hub resources without a second parse.
+export function toNetworkResource({ pairs, coverage, window, now, filters }) {
+  return {
+    pipeline: PIPELINES.NETWORK,
+    ...toScope(filters),
+    window: toWindow(window),
+    generatedAt: iso(now),
+    pairs: (pairs ?? []).map((pair) => ({
+      fromHubId: String(pair.fromHubId),
+      toHubId: String(pair.toHubId),
+      fromHubName: pair.fromHubName ?? null,
+      toHubName: pair.toHubName ?? null,
+      count: pair.count,
+      units: pair.units,
+    })),
+    coverage: {
+      hubsWithoutZone: coverage?.hubsWithoutZone ?? 0,
+      zonesWithoutMajor: coverage?.zonesWithoutMajor ?? 0,
+    },
+  };
+}
+
 export { toWindow, toScope };

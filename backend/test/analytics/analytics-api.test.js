@@ -228,6 +228,86 @@ test('analytics overview and throughput are named, scoped pipelines', { skip: SK
       assert.equal(body.overview.total, 4);
     });
 
+    await t.test('counts hub-to-hub volume and names the coverage gaps', async () => {
+      const zoneWest = await db.collection('networkZones').insertOne({
+        organizationId: orgA._id,
+        name: 'West',
+        maxDeliveryRadiusKm: 300,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      // A zone with no major is one of the two coverage gaps the chart reports.
+      await db.collection('networkZones').insertOne({
+        organizationId: orgA._id,
+        name: 'East',
+        maxDeliveryRadiusKm: 300,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      const hubA = await db.collection('hubs').insertOne({
+        organizationId: orgA._id,
+        name: 'Pune Major',
+        networkRole: 'major',
+        networkZoneId: zoneWest.insertedId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      const hubB = await db.collection('hubs').insertOne({
+        organizationId: orgA._id,
+        name: 'Nashik Minor',
+        networkRole: 'minor',
+        networkZoneId: zoneWest.insertedId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await db.collection('hubs').insertOne({
+        organizationId: orgA._id,
+        name: 'Loose Hub',
+        networkRole: null,
+        networkZoneId: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const transfer = (createdAt, quantity) => ({
+        organizationId: orgA._id,
+        reference: `TR-${quantity}-${createdAt.getTime()}`,
+        referenceNormalized: `tr-${quantity}-${createdAt.getTime()}`,
+        mode: 'live',
+        status: 'delivered',
+        kind: 'transfer',
+        fromHubId: hubA.insertedId,
+        toHubId: hubB.insertedId,
+        quantity,
+        createdAt,
+        updatedAt: createdAt,
+      });
+      await db.collection('shipments').insertMany([
+        transfer(today, 4),
+        transfer(yesterday, 6),
+        transfer(longAgo, 9),
+      ]);
+
+      const { status, body } = await read(adminSession, '/network?days=7');
+
+      assert.equal(status, 200);
+      assert.equal(body.network.pipeline, 'hubToHubVolumeByPair');
+      assert.equal(body.network.pairs.length, 1, 'one hub pair in the window');
+      assert.equal(body.network.pairs[0].fromHubName, 'Pune Major');
+      assert.equal(body.network.pairs[0].toHubName, 'Nashik Minor');
+      assert.equal(body.network.pairs[0].count, 2);
+      assert.equal(body.network.pairs[0].units, 10);
+      assert.deepEqual(body.network.coverage, { hubsWithoutZone: 1, zonesWithoutMajor: 1 });
+
+      const foreignSession = await login('admin@contoso.test');
+      const foreign = await read(foreignSession, '/network');
+      assert.equal(foreign.body.network.pairs.length, 0, 'another organization sees no pairs');
+      assert.deepEqual(foreign.body.network.coverage, {
+        hubsWithoutZone: 0,
+        zonesWithoutMajor: 0,
+      });
+    });
+
     await t.test('rejects invalid ranges, modes, time zones and carriers', async () => {
       for (const query of [
         '?days=0',

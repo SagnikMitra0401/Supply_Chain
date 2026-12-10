@@ -9,7 +9,11 @@ import {
 } from '../../domain/analyticsQuery.js';
 import { createAnalyticsStore } from '../../store/analytics.js';
 import { activeOrganizationId } from '../activeOrganization.js';
-import { toOverviewResource, toThroughputResource } from '../resources/analytics.js';
+import {
+  toNetworkResource,
+  toOverviewResource,
+  toThroughputResource,
+} from '../resources/analytics.js';
 
 // Both charts include their mode, carrier, time zone, date range and pipeline
 // name. Simulation is excluded by default: `mode` only becomes `simulation` when
@@ -43,6 +47,18 @@ export function createAnalyticsRouter({ config, db, rateLimit }) {
     const result = await analytics.throughput({ organizationId, filters });
 
     res.json({ throughput: toThroughputResource({ ...result, filters }) });
+  });
+
+  // N7: hub-to-hub volume and coverage gaps. Same scope, window and pipeline
+  // traceability as the two charts above.
+  router.get('/network', requirePermission(PERMISSIONS.ANALYTICS_READ), async (req, res) => {
+    const organizationId = activeOrganizationId(req);
+    const filters = parseAnalyticsQuery(req.query, {
+      defaultDays: DEFAULT_OVERVIEW_DAYS,
+    });
+    const result = await analytics.network({ organizationId, filters });
+
+    res.json({ network: toNetworkResource({ ...result, filters }) });
   });
 
   return router;

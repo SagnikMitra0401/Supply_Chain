@@ -83,6 +83,49 @@ describe('stale data', () => {
   });
 });
 
+const NETWORK = {
+  pipeline: 'hubToHubVolumeByPair',
+  pairs: [
+    {
+      fromHubId: 'hub-a',
+      toHubId: 'hub-b',
+      fromHubName: 'Pune Major',
+      toHubName: 'Nashik Minor',
+      count: 2,
+      units: 10,
+    },
+  ],
+  coverage: { hubsWithoutZone: 1, zonesWithoutMajor: 1 },
+};
+
+describe('network chart', () => {
+  it('names each hub pair with its volume and the coverage gaps', () => {
+    const { container } = renderPanel({
+      overview: OVERVIEW,
+      throughput: THROUGHPUT,
+      network: NETWORK,
+    });
+    fireEvent.click(container.querySelector('.analytics__collapse'));
+
+    expect(screen.getByText(/Pune Major → Nashik Minor/)).toBeTruthy();
+    expect(screen.getByText('10 units')).toBeTruthy();
+    expect(screen.getByText(/hub\(s\) without a zone/)).toBeTruthy();
+    expect(screen.getByText(/zone\(s\) without a major/)).toBeTruthy();
+    expect(screen.getAllByText(/hubToHubVolumeByPair/).length).toBeGreaterThan(0);
+  });
+
+  it('says when no transfer moved in the range', () => {
+    const { container } = renderPanel({
+      overview: OVERVIEW,
+      throughput: THROUGHPUT,
+      network: { ...NETWORK, pairs: [] },
+    });
+    fireEvent.click(container.querySelector('.analytics__collapse'));
+
+    expect(screen.getByText(/No hub-to-hub transfers in this range\./)).toBeTruthy();
+  });
+});
+
 describe('refresh control', () => {
   it('calls onRefresh', () => {
     const onRefresh = vi.fn();

@@ -6,8 +6,14 @@ import { requireRateLimit } from './middleware/rateLimit.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 import { createHealthRouter } from './routes/health.js';
 import { createShipmentsRouter } from './routes/shipments.js';
+import { createProductsRouter, createProductCategoriesRouter } from './routes/products.js';
+import { createStockRouter } from './routes/stock.js';
+import { createOrdersRouter } from './routes/orders.js';
 import { createCarriersRouter } from './routes/carriers.js';
 import { createHubsRouter } from './routes/hubs.js';
+import { createStorageAreasRouter } from './routes/storageAreas.js';
+import { createNetworkRouter, createNetworkZonesRouter } from './routes/network.js';
+import { createTransportRouter } from './routes/transport.js';
 import { createMapRouter } from './routes/map.js';
 import { createAnalyticsRouter } from './routes/analytics.js';
 import { createAuthRouter } from '../auth/routes.js';
@@ -31,8 +37,21 @@ export function createApp({ config, logger, checkDatabase, db }) {
   app.use(createHealthRouter({ logger, checkDatabase }));
   app.use('/api/v1/auth', createAuthRouter({ config, db, rateLimit }));
   app.use('/api/v1/shipments', createShipmentsRouter({ config, db, rateLimit }));
+  app.use('/api/v1/products', createProductsRouter({ config, db, rateLimit }));
+  app.use(
+    '/api/v1/product-categories',
+    createProductCategoriesRouter({ config, db, rateLimit }),
+  );
+  app.use('/api/v1/inventory', createStockRouter({ config, db, rateLimit }));
+  app.use('/api/v1/orders', createOrdersRouter({ config, db, rateLimit }));
   app.use('/api/v1/carriers', createCarriersRouter({ config, db, rateLimit }));
   app.use('/api/v1/hubs', createHubsRouter({ config, db, rateLimit }));
+  app.use('/api/v1/storage-areas', createStorageAreasRouter({ config, db, rateLimit }));
+  // N6: the old path stays as a deprecated alias for one release.
+  app.use('/api/v1/zones', createStorageAreasRouter({ config, db, rateLimit }));
+  app.use('/api/v1/network', createNetworkRouter({ config, db, rateLimit }));
+  app.use('/api/v1/network-zones', createNetworkZonesRouter({ config, db, rateLimit }));
+  app.use('/api/v1/transport-services', createTransportRouter({ config, db, rateLimit }));
   app.use('/api/v1/map', createMapRouter({ config, db, rateLimit }));
   app.use('/api/v1/analytics', createAnalyticsRouter({ config, db, rateLimit }));
   app.use(notFound);

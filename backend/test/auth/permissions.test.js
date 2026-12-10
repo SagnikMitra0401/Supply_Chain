@@ -12,15 +12,18 @@ test('organization administrators hold every permission', () => {
   assert.equal(granted.size, Object.values(PERMISSIONS).length);
 });
 
-test('viewers may read shipments and analytics only', () => {
+test('viewers may read shipments, analytics and storage areas only', () => {
   const granted = permissionsForRole(ROLES.VIEWER);
 
+  // ADR 0019: storage areas are readable context, so a viewer may list them, but never
+  // create or change one.
   assert.deepEqual(
     [...granted].sort(),
-    [PERMISSIONS.ANALYTICS_READ, PERMISSIONS.SHIPMENT_READ].sort(),
+    [PERMISSIONS.ANALYTICS_READ, PERMISSIONS.SHIPMENT_READ, PERMISSIONS.STORAGE_AREA_READ].sort(),
   );
   assert.equal(hasPermission(ROLES.VIEWER, PERMISSIONS.SHIPMENT_CREATE), false);
   assert.equal(hasPermission(ROLES.VIEWER, PERMISSIONS.MEMBER_MANAGE), false);
+  assert.equal(hasPermission(ROLES.VIEWER, PERMISSIONS.STORAGE_AREA_WRITE), false);
 });
 
 test('dispatchers manage shipments but not carrier or member records', () => {

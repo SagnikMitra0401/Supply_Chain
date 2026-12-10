@@ -60,7 +60,7 @@ Every shipment and fulfillment workflow is map-contextual:
 - **Inspect:** Select a shipment, order leg or hub from the navigation list, a map marker, or a cluster; map, list, and detail rail stay synchronized under filtering.
 - **Update & assign:** Advance permitted status transitions, record operational notes, or assign/change a carrier from the selected shipment's geographic context.
 - **Allocate & transfer:** When the nearest hub cannot serve an order, show the candidate hubs geographically, split the order across them, and render each hub → hub transfer and hub → consumer delivery leg as a shipment.
-- **Stock & spoilage:** Show stock per hub and zone, flag batches approaching expiry, and surface capacity pressure spatially so an operator sees a hub filling up.
+- **Stock & spoilage:** Show stock per hub and storage area, flag batches approaching expiry, and surface capacity pressure spatially so an operator sees a hub filling up.
 - **Reroute (Phase 3):** Compare current planned route against proposed waypoints geographically before confirming with an audit reason.
 - **Exceptions:** Focus the map on the affected shipment or segment, inspect evidence/freshness, and acknowledge or resolve with an audit record.
 - **Hubs & geofences:** Represent distribution facilities and their capacity as context layers, distinct from shipment status.
@@ -90,15 +90,32 @@ detail-rail panel — and gap 25 is a standing contract guard rather than a defe
 ### Phase 2 — Event pipeline & real-time delivery
 
 - Canonical immutable event schema, idempotency keys, and late/out-of-order protection — **built to the fulfillment vocabulary from the start** (`EVENT_PIPELINE.md`), not shipment-only.
-- Transactional outbox + BullMQ worker on Redis.
+- Transactional outbox (MongoDB) with an at-least-once relay; Redis/BullMQ is optional and not required for correctness (ADR 0017/0018).
 - Authorized Socket.IO rooms with cursor/sequence-based reconnect and resync.
 
 ### Phase 3 — Fulfillment domain (ADRs 0011, 0012, 0014)
 
 - Product catalogue, batches with expiry and serials, and the inventory movement ledger.
-- Orders, order lines, allocations with split support, reservations, and pooled hub capacity per zone.
-- Multi-leg shipments (`transfer`, `delivery`, `return`) with FEFO dispatch and write-off tracking.
-- Fulfillment analytics: fill rate, split-order rate, stockout rate, write-off rate.
+- Orders, order lines, allocations with split support, reservations, and pooled capacity per storage area.
+- Multi-leg shipments (`transfer`, `delivery`, `return`) with FEFO allocation and write-off tracking. **Built:** catalogue, ledger, receipts/write-offs, stock reads, orders, split allocation, reservations, per-allocation delivery legs and hub-to-hub transfer legs with a receive gate.
+- Fulfillment analytics: fill rate, split-order rate, stockout rate, write-off rate. Still Phase 3.6/4.
+
+### Phase 3.5 — Network zones, transport and order journey (ADR 0020–0022)
+
+**Built 2026-12-06:** geographic zones (one major, many minors, satellites for small
+regions), network-aware allocation by hub role and coverage, an organization-owned
+transport-service catalogue with per-order service level, and a derived order journey
+(stages, percent, legs, source hubs, destination zone, ETA basis) in the Network and
+Orders views.
+
+**Built 2026-12-07 (workstream N5):** hub-to-hub transfer execution. Dispatch plans the
+hub chain per allocation (`orderLegPlans`), creates the first hop, and
+`POST /shipments/:id/receive` books the goods into the receiving hub's storage area with
+`transfer_in` before releasing the customer leg; a second receipt is refused.
+
+**Not built:** per-service capacity splitting, returns and network analytics — Phase 3.6,
+described in `WORKSTREAM_PHASE3_5_NETWORK.md` (N4, N7). The storage-area rename (N6) is
+also still pending.
 
 ### Phase 4 — Supply simulation & reliability (ADR 0013)
 
@@ -173,10 +190,11 @@ Use precise operational terms consistently across UI, API, and docs:
 - **Tracking event:** An observed lifecycle or location update.
 - **Carrier:** The organization transporting the shipment.
 - **Vehicle:** Only when an actual vehicle or device identity exists.
-- **Hub:** A warehouse, port, or distribution facility. A hub has a **tier** (`major` feeds local hubs; `local` serves consumers) and one or more **zones**.
-- **Zone:** A physically separate storage area within a hub (for example ambient, cold, hazardous). Capacity is pooled per zone, not per product.
+- **Hub:** A warehouse, port, or distribution facility. A hub has a **tier** (`major` feeds local hubs; `local` serves consumers) and one or more **storage areas**.
+- **Storage area:** A physically separate storage area within a hub (for example ambient, cold, hazardous). Capacity is pooled per storage area, not per product. A storage area is organization-owned and several hubs can join it (ADR 0019).
+- **Network zone:** A geographic grouping of hubs (ADR 0020), with a major hub and its minors or satellites. "Zone" alone means this geographic zone.
 - **Batch:** A quantity of a product received together, carrying an expiry where the product has shelf life and serials where it is serialised.
-- **Available-to-promise (ATP):** `onHand − reserved − allocated` for a batch, product or zone.
+- **Available-to-promise (ATP):** `onHand − reserved − allocated` for a batch, product or storage area.
 - **Movement:** An immutable ledger entry recording a receipt, reservation, transfer, dispatch, return, adjustment or write-off.
 - **Write-off:** A movement recording loss to expiry, damage or obsolescence.
 - **Production site:** A regional source of goods with a per-product weekly capacity and lead time.

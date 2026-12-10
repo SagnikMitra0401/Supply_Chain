@@ -18,6 +18,7 @@ const SKELETON_HEIGHTS = [38, 62, 45, 80, 54, 70, 33];
 export default function AnalyticsPanel({
   overview,
   throughput,
+  network = null,
   loading,
   refreshing,
   error,
@@ -37,6 +38,8 @@ export default function AnalyticsPanel({
   const hasData = Boolean(overview || throughput);
   const overviewPipeline = overview?.pipeline ?? 'shipmentCountsByStatus';
   const throughputPipeline = throughput?.pipeline ?? 'shipmentThroughputByDay';
+  const networkPipeline = network?.pipeline ?? 'hubToHubVolumeByPair';
+  const pairs = network?.pairs ?? [];
 
   useEffect(() => {
     if (!open) return undefined;
@@ -91,7 +94,7 @@ export default function AnalyticsPanel({
             {stale ? ' · stale' : ''}
           </span>
           <span className="analytics__pipelines" title="Aggregation pipelines behind these numbers">
-            {overviewPipeline} · {throughputPipeline}
+            {overviewPipeline} · {throughputPipeline} · {networkPipeline}
           </span>
         </p>
 
@@ -266,6 +269,38 @@ export default function AnalyticsPanel({
                       </table>
                     </>
                   )}
+                </figure>
+
+                <figure className="analytics__chart">
+                  <figcaption className="analytics__caption">
+                    <span>How much stock moves between hubs?</span>
+                    <span className="analytics__pipeline">{networkPipeline}</span>
+                  </figcaption>
+
+                  {pairs.length === 0 ? (
+                    <p className="analytics__empty">No hub-to-hub transfers in this range.</p>
+                  ) : (
+                    <ul className="analytics__status-list">
+                      {pairs.map((pair) => (
+                        <li
+                          key={`${pair.fromHubId}-${pair.toHubId}`}
+                          className="analytics__status-row"
+                        >
+                          <span className="analytics__status-label">
+                            {pair.fromHubName ?? 'Unknown hub'} →{' '}
+                            {pair.toHubName ?? 'Unknown hub'}
+                          </span>
+                          <span className="analytics__status-count">{pair.count}</span>
+                          <span className="analytics__status-share">{pair.units} units</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <p className="analytics__axis">
+                    Coverage: {network?.coverage?.hubsWithoutZone ?? 0} hub(s) without a zone ·{' '}
+                    {network?.coverage?.zonesWithoutMajor ?? 0} zone(s) without a major
+                  </p>
                 </figure>
               </div>
 

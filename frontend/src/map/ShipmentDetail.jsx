@@ -34,6 +34,7 @@ export default function ShipmentDetail({
   audit = EMPTY_AUDIT,
   canReadAudit = false,
   carriers = [],
+  hubs = [],
   carriersError = null,
   carrierAdmin = null,
   canUpdate = false,
@@ -47,6 +48,7 @@ export default function ShipmentDetail({
   onAddNote,
   onAcknowledgeException,
   onResolveException,
+  onReceive,
   onClear,
 }) {
   const [note, setNote] = useState('');
@@ -92,6 +94,13 @@ export default function ShipmentDetail({
   const meta = statusMeta(shipment.status);
   const carrier = carriers.find((entry) => entry.id === shipment.carrierId) ?? null;
   const nextStatuses = shipment.allowedNextStatuses ?? [];
+  // A hub-to-hub transfer is finished only by receiving it. Offering that here
+  // saves the operator a trip to Orders (ADR 0022 §5).
+  const isTransfer = shipment.kind === 'transfer';
+  const openTransfer = isTransfer && shipment.status !== 'delivered';
+  const toHubName =
+    hubs.find((hub) => hub.id === shipment.toHubId)?.name ?? 'the destination hub';
+  const fromHubName = hubs.find((hub) => hub.id === shipment.fromHubId)?.name ?? null;
   const freshness = freshnessState(shipment.currentLocation?.observedAt);
   const distance = distanceKm(shipment.origin, shipment.destination);
   const hasRouteGeometry = shipment.plannedRoute?.type === 'LineString';
@@ -300,6 +309,29 @@ export default function ShipmentDetail({
           <AuditTrail entries={audit.entries} loading={audit.loading} error={audit.error} />
         ) : null}
 
+        {canUpdate && openTransfer ? (
+          <section className="commands" aria-labelledby="receive-heading">
+            <h3 id="receive-heading" className="detail__section">
+              Receive transfer
+            </h3>
+            <p className="detail__note">
+              {fromHubName ? `${fromHubName} → ${toHubName}. ` : `Arriving at ${toHubName}. `}
+              Receiving books the units into the destination hub and releases the next leg. It is
+              the only way to finish a hub-to-hub transfer.
+            </p>
+            <div className="commands__buttons">
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={busy || !onReceive}
+                onClick={() => onReceive?.(shipment.id)}
+              >
+                Receive at {toHubName}
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         {canUpdate ? (
           <section className="commands" aria-labelledby="commands-heading">
             <h3 id="commands-heading" className="detail__section">
@@ -308,7 +340,9 @@ export default function ShipmentDetail({
 
             {nextStatuses.length === 0 ? (
               <p className="detail__empty">
-                This shipment is in a final state. No further status changes are available.
+                {isTransfer && shipment.status === 'delivered'
+                  ? 'This transfer was received at the hub. No further status changes are available.'
+                  : 'This shipment is in a final state. No further status changes are available.'}
               </p>
             ) : (
               <>
@@ -366,7 +400,9 @@ export default function ShipmentDetail({
                 ) : null}
 
                 <p className="commands__hint">
-                  Status changes are written to the shipment timeline with the note above.
+                  {isTransfer
+                    ? 'A transfer can be marked delayed here, never completed or cancelled. Receive it at the hub instead.'
+                    : 'Status changes are written to the shipment timeline with the note above.'}
                 </p>
               </>
             )}

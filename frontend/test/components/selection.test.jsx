@@ -86,6 +86,12 @@ vi.mock('../../src/api/client.js', () => ({
   signOut: vi.fn(),
   listCarriers: vi.fn(async () => ({ ok: true, status: 200, body: { carriers: [] } })),
   listHubs: vi.fn(async () => ({ ok: true, status: 200, body: { hubs: [] } })),
+  listStorageAreas: vi.fn(async () => ({ ok: true, status: 200, body: { storageAreas: [] } })),
+  createStorageArea: vi.fn(),
+  updateStorageArea: vi.fn(),
+  addHubToStorageArea: vi.fn(),
+  removeHubFromStorageArea: vi.fn(),
+  listHubStorageAreas: vi.fn(),
   switchOrganization: vi.fn(),
   createCarrier: vi.fn(),
   createShipment: vi.fn(async (input) => ({
@@ -118,6 +124,17 @@ vi.mock('../../src/api/client.js', () => ({
     ok: true,
     status: 200,
     body: { throughput: { total: 0, days: [], pipeline: 'shipmentThroughputByDay' } },
+  })),
+  getAnalyticsNetwork: vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    body: {
+      network: {
+        pipeline: 'hubToHubVolumeByPair',
+        pairs: [],
+        coverage: { hubsWithoutZone: 0, zonesWithoutMajor: 0 },
+      },
+    },
   })),
   errorMessage: (result) => result?.body?.error?.message ?? 'The request could not be completed.',
 }));
@@ -182,6 +199,11 @@ async function renderWorkspace() {
   render(<App />);
   await waitFor(() => expect(api.listShipments).toHaveBeenCalled());
   await waitFor(() => expect(within(listPanel()).getByText('LIVE-1')).toBeTruthy());
+  // The map rows arrive from their own request. Wait for them, so a marker
+  // click never races the fetch under parallel test load.
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'map marker LIVE-1' })).toBeTruthy(),
+  );
 }
 
 describe('map, list and detail selection', () => {

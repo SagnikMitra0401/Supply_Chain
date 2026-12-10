@@ -98,6 +98,10 @@ export function createAuthRouter({ config, db, rateLimit }) {
         ? String(req.auth.session.activeOrganizationId)
         : null;
       await store.setActiveOrganization(req.auth.session, membership.organizationId);
+      // Rooms are authorized against the active organization. Close the socket
+      // so a stale subscription cannot keep receiving the old organization's
+      // events; the client reconnects and subscribes again after the switch.
+      disconnectSessionFor(req.auth.session._id);
 
       // ADR 0009 calls this switch auditable. The entry is scoped to the newly
       // active organization and names the organization as the resource, so no

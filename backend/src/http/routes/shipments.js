@@ -5,10 +5,12 @@ import { requireCsrf } from '../../auth/csrf.js';
 import { HttpError } from '../../auth/httpError.js';
 import { PERMISSIONS } from '../../auth/permissions.js';
 import { canTransition, parseStatusChange } from '../../domain/shipmentLifecycle.js';
+import { shipmentKind } from '../../domain/shipments.js';
 import { parseAcknowledgeInput, parseResolveInput } from '../../domain/exceptions.js';
 import { parseShipmentFilters } from '../../domain/shipmentFilters.js';
 import { assertModeAllowed } from '../../domain/simulationPolicy.js';
 import { parseOptionalText, parseRequiredId, parseText } from '../../domain/validation.js';
+import { createOrderStore } from '../../store/orders.js';
 import { createShipmentStore } from '../../store/shipments.js';
 import { activeOrganizationId } from '../activeOrganization.js';
 import { toAuditLogResource } from '../resources/auditLogs.js';
@@ -20,6 +22,7 @@ const LIST_LIMIT = 50;
 export function createShipmentsRouter({ config, db, rateLimit }) {
   const authStore = createAuthStore(db);
   const shipments = createShipmentStore(db);
+  const orders = createOrderStore(db);
   const { loadSession, requirePermission } = createSessionMiddleware({
     store: authStore,
     config,
@@ -92,6 +95,29 @@ export function createShipmentsRouter({ config, db, rateLimit }) {
           409,
           'INVALID_TRANSITION',
           `A shipment cannot move from ${shipment.status} to ${change.status}.`,
+        );
+      }
+
+      // A hub-to-hub transfer only becomes delivered when the receiving hub books
+      // the stock in. Completing it here would move the order to at_hub with no
+      // stock in the destination hub, which is the one thing the gate exists to
+      // prevent (ADR 0022, workstream N5).
+      if (change.status === 'delivered' && shipmentKind(shipment) === 'transfer') {
+        throw new HttpError(
+          409,
+          'TRANSFER_REQUIRES_RECEIPT',
+          'Receive a hub-to-hub transfer at the hub instead: that books the stock in and releases the next leg.',
+        );
+      }
+
+      // The units left the source hub when the leg was created. Cancelling the
+      // leg now would strand them: neither hub holds them and the hop's plan row
+      // would never be received.
+      if (change.status === 'cancelled' && shipmentKind(shipment) === 'transfer') {
+        throw new HttpError(
+          409,
+          'TRANSFER_CANNOT_BE_CANCELLED',
+          'This transfer has already left its hub. Receive it at the destination, or write the units off there.',
         );
       }
 
@@ -210,6 +236,36 @@ export function createShipmentsRouter({ config, db, rateLimit }) {
       if (!updated) throw changedMeanwhile();
 
       res.json(toShipmentResource(updated));
+    },
+  );
+
+  // ADR 0022 / workstream N5: the receive gate. A hub-to-hub transfer is
+  // booked in here, which releases the next planned leg (another transfer or
+  // the customer delivery). Receiving twice is refused, never repeated.
+  router.post(
+    '/:shipmentId/receive',
+    requirePermission(PERMISSIONS.SHIPMENT_UPDATE),
+    requireCsrf(config),
+    async (req, res) => {
+      const organizationId = activeOrganizationId(req);
+      const received = await orders.receiveTransfer({
+        organizationId,
+        shipmentId: req.params.shipmentId,
+        actorId: req.auth.user._id,
+        correlationId: req.requestId,
+      });
+
+      if (!received) {
+        throw new HttpError(404, 'SHIPMENT_NOT_FOUND', 'Shipment was not found.');
+      }
+
+      res.json({
+        shipment: toShipmentResource(received.shipment),
+        orderId: received.orderId,
+        // Workstream N4: a split hop is received part by part.
+        hopComplete: received.hopComplete,
+        remainingParts: received.remainingParts,
+      });
     },
   );
 

@@ -11,7 +11,7 @@
     "start": "node --env-file-if-exists=.env src/api.js",
     "dev": "node --env-file-if-exists=.env --watch src/api.js",
     "seed": "node --env-file-if-exists=.env scripts/seed-dev.js",
-    "test": "node --test",
+    "test": "node --env-file-if-exists=.env scripts/clean-test-databases.js && node --env-file-if-exists=.env --test",
     "lint": "eslint .",
     "format:check": "prettier --check ."
   },

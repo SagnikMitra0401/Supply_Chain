@@ -1,5 +1,9 @@
 # ADR 0014: Pooled hub capacity and FEFO spoilage policy
 
+> **Renamed by workstream N6 (2026-12-10).** This ADR says "zone" where the code now says
+> **storage area** (`storageAreas`, `storageAreaId`, `/api/v1/storage-areas`). The decision
+> is unchanged. "Network zone" (ADR 0020) is a different, geographic concept.
+
 - Status: Accepted
 - Date: 2026-12-06
 

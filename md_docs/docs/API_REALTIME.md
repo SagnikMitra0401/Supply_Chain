@@ -124,8 +124,51 @@ Carriers and hubs (`/api/v1`):
 - `POST /carriers` (`carrier.write` + CSRF)
 - `GET /hubs` (`shipment.read`) — 200 `{ "hubs": [Hub] }` (used directly by the map hubs layer)
 - `POST /hubs` (`hub.write` + CSRF) — 201 `Hub`, `Location: /api/v1/hubs/{id}`
-- `GET /hubs/:hubId/zones` (`shipment.read`) — 200 `{ "zones": [HubZone] }`
-- `POST /hubs/:hubId/zones` (`hub.write` + CSRF) — 201 `HubZone`; `409 HUB_ZONE_TAKEN` for a duplicate name, `404 HUB_NOT_FOUND` when the hub is unknown or belongs to another organization
+- `GET /storage-areas` (`storage_area.read`) — 200 `{ "storageAreas": [StorageArea], "migrationRequired": false, "migrationHint": null }`
+- `POST /storage-areas` (`storage_area.write` + CSRF) — 201 `StorageArea`; `409 STORAGE_AREA_NAME_TAKEN` for a duplicate organization name
+- `PATCH /storage-areas/:storageAreaId` (`storage_area.write` + CSRF) — rename (`name`) and/or set `capacityUnits` (`null` = uncapped)
+- `POST /storage-areas/:storageAreaId/hubs` (`storage_area.write` + CSRF) — `{ hubId }`; idempotent membership
+- `DELETE /storage-areas/:storageAreaId/hubs/:hubId` (`storage_area.write` + CSRF) — 204; `409 STORAGE_AREA_NOT_EMPTY` while that hub holds stock in the area
+- `GET /hubs/:hubId/storage-areas` (`shipment.read`) — 200 `{ "storageAreas": [StorageArea] }`
+- Deprecated aliases, kept for one release (N6) and served by the same handlers: `GET|POST /zones`, `PATCH /zones/:zoneId`, `POST|DELETE /zones/:zoneId/hubs`, `GET /hubs/:hubId/zones`.
+
+**Migration guard (N6).** A database that still holds the pre-rename `zones` collection but
+no `storageAreas` documents answers `200` with an empty list, `"migrationRequired": true`
+and a `migrationHint` that names the script. Read it as "this database is not migrated",
+not as "this organization has no storage areas". `GET /zones` reports the same flag. The
+check runs only when the list is empty, so a normal request adds no extra queries.
+
+Network zones (ADR 0020 — **geographic** zones; distinct from the storage areas above):
+
+- `GET /network` (`shipment.read`) — 200 `{ "zones": [NetworkZone], "unassigned": [Hub] }`; each zone carries `major`, `minors[]`, `satellites[]` and `hubCount`
+- `POST /network-zones` (`zone.write` + CSRF) — `{ name, maxDeliveryRadiusKm?, notes? }` → 201; `409 NETWORK_ZONE_NAME_TAKEN`
+- `PATCH /network-zones/:zoneId` (`zone.write` + CSRF) — partial update of `name`, `maxDeliveryRadiusKm`, `notes`
+- `PATCH /hubs/:hubId/network` (`hub.write` + CSRF) — `{ role, networkZoneId?, parentHubId?, coverageRadiusKm? }` → `Hub`; refusals: `ZONE_MAJOR_TAKEN`, `ZONE_MAJOR_REQUIRED`, `NETWORK_ZONE_NOT_FOUND`, `PARENT_HUB_NOT_FOUND`/`PARENT_NOT_MAJOR`, `SATELLITE_PARENT_SELF`
+
+`NetworkZone` resource:
+
+```json
+{
+  "id": "65f1…",
+  "name": "West",
+  "maxDeliveryRadiusKm": 200,
+  "estimatedAreaKm2": 125663.7,
+  "major": { "id": "…", "name": "Pune Major", "networkRole": "major" },
+  "minors": [{ "id": "…", "name": "Nashik Minor", "coverageRadiusKm": 80 }],
+  "satellites": [],
+  "hubCount": 2
+}
+```
+
+A major covers its whole zone and cannot carry `coverageRadiusKm`; a minor/satellite is
+eligible only inside its coverage when one is set. A satellite has no zone of its own
+and reports to a major through `parentHubId`.
+
+Transport services (ADR 0021):
+
+- `GET /transport-services` (`shipment.read`) — active services by default; `?includeInactive=true` returns all
+- `POST /transport-services` (`order.write` + CSRF) — `{ code, name, mode, serviceLevel, transitHours, capacityUnits?, notes? }`; `409 TRANSPORT_CODE_TAKEN`
+- `PATCH /transport-services/:serviceId` (`order.write` + CSRF) — partial update, including `active: false`
 
 `Hub` resource shape:
 
@@ -135,6 +178,11 @@ Carriers and hubs (`/api/v1`):
   "name": "Mumbai DC",
   "location": { "type": "Point", "coordinates": [72.8777, 19.076] },
   "tier": "major",
+  "networkRole": "major",
+  "effectiveRole": "major",
+  "networkZoneId": "65f1…",
+  "parentHubId": null,
+  "coverageRadiusKm": null,
   "region": "west",
   "status": "active",
   "createdAt": "2026-12-05T09:00:00.000Z",
@@ -142,21 +190,32 @@ Carriers and hubs (`/api/v1`):
 }
 ```
 
-`tier` is `major` or `local` (ADR 0012). A hub created before tiers existed reads as `local`,
-because only a local hub may serve a consumer directly.
+`tier` is the legacy `major | local` label (ADR 0012) and is kept in sync with the role.
+`networkRole` is `null` until an operator places the hub; `effectiveRole` maps a legacy
+`tier` so old hubs keep working. A hub created before tiers existed reads as `local`/
+`minor`.
 
-`HubZone` resource shape (ADR 0014 — capacity is pooled per zone, across all products):
+`StorageArea` resource shape (ADR 0019 — organization-owned, capacity optional and pooled
+across all products in that area):
 
 ```json
 {
   "id": "65f1…",
-  "hubId": "65f1…",
-  "name": "cold",
+  "name": "Kolkata Ambient",
   "capacityUnits": 250,
+  "hubCount": 2,
   "createdAt": "2026-12-06T09:00:00.000Z",
   "updatedAt": "2026-12-06T09:00:00.000Z"
 }
 ```
+
+A hub joins a **storage area** through `POST /storage-areas/:storageAreaId/hubs` with
+`{ hubId }` — the `hubStorageAreas` membership collection stores `organizationId`, `hubId`,
+`storageAreaId`. `capacityUnits: null` means uncapped. Responses use the key
+`storageAreas`; stock resources expose `storageAreaId` and `storageAreaName`.
+`GET /zones` and `POST /zones/:zoneId/hubs` remain as deprecated aliases for one release
+(N6). ADR 0020 owns the **geographic** zone (`networkZones`, `/api/v1/network`) — "zone"
+without a qualifier means geography.
 
 Map (`/api/v1/map`):
 
@@ -166,6 +225,11 @@ Analytics (`/api/v1/analytics`):
 
 - `GET /analytics/overview` — `shipmentCountsByStatus` pipeline (`analytics.read`)
 - `GET /analytics/throughput` — `shipmentThroughputByDay` pipeline (`analytics.read`)
+- `GET /analytics/network` — `hubToHubVolumeByPair` pipeline (`analytics.read`). Counts
+  transfer legs only, grouped by `fromHubId`/`toHubId`, with the hub names joined from
+  `hubs`. Also returns `coverage: { hubsWithoutZone, zonesWithoutMajor }`, counted over the
+  organization's hubs and network zones, not over the window. Same `days`, `mode`,
+  `carrierId` and `timezone` parameters as the other charts.
 
 ### Shipment filters
 
@@ -206,19 +270,103 @@ shipment with no location at all is only visible via `GET /shipments?freshness=u
 
 These planned routes are not permission to implement all routes at once. Each endpoint requires request/response schemas and authorization tests before mounting.
 
-### Planned fulfillment routes (Phase 3–4, ADR 0011/0012/0014)
+### Fulfillment routes (Phase 3, mounted)
 
-Shape only; each needs its own schema and authorization tests before mounting.
+All paths are under `/api/v1`, require a session, and writes require CSRF and
+`inventory.write` (catalogue/stock) or `order.write` (orders). Reads require
+`shipment.read`.
 
-- Catalogue: `GET|POST /products`, `GET|POST /product-categories`
-- Stock: `GET /hubs/:hubId/stock`, `POST /inventory/receipts`, `POST /inventory/adjustments`, `POST /inventory/write-offs`
-- Orders: `POST /orders`, `GET /orders/:orderId`, `POST /orders/:orderId/allocate`, `POST /orders/:orderId/cancel`
-- Returns: `POST /returns`, `POST /returns/:rmaId/inspect`, `POST /returns/:rmaId/close`, `POST /returns/:rmaId/deny`
-- Supply: `GET|POST /production-sites`, `GET|POST /reorder-policies`, `POST /replenishment/:id/{approve,reject}`
-- Analytics: `GET /analytics/fill-rate`, `GET /analytics/write-offs`, `GET /analytics/zone-utilisation`
+- Catalogue: `GET|POST /products`, `GET /products/:productId`,
+  `GET|POST /product-categories`
+- Stock: `GET /hubs/:hubId/stock`, `GET /hubs/:hubId/batches`,
+  `POST /inventory/receipts`, `POST /inventory/write-offs`,
+  `POST /inventory/rebuild-projections`
+- Orders: `GET|POST /orders`, `GET /orders/:orderId`, `GET /orders/:orderId/journey`,
+  `POST /orders/:orderId/allocate`, `POST /orders/:orderId/dispatch`,
+  `POST /orders/:orderId/cancel`, `POST /orders/reservations/release-expired`
+- Legs: `POST /shipments/:shipmentId/receive` — the hub-to-hub receive gate
+  (`shipment.update`)
 
-Zone capacity endpoints are already implemented (see the hub section above); the remaining
-fulfillment routes are Phase 3 work.
+An order accepts `serviceLevel` (`standard|express|scheduled`, default `standard`) and an
+optional `transportServiceId`. Legs copy both at dispatch; `expectedDeliveryAt` is the
+requested window when given, otherwise dispatch + the service's `transitHours`.
+`GET /orders` embeds `progress: { stage, percent }`.
+
+`GET /orders/:orderId/journey` (ADR 0022, derived — no stored stage):
+
+```json
+{
+  "order": { "id": "…", "reference": "ORD-1", "status": "fulfilled", "serviceLevel": "express" },
+  "stage": "dispatched",
+  "progressPercent": 60,
+  "stages": [{ "key": "placed", "label": "Placed", "status": "done", "at": "…" }],
+  "legs": [{ "id": "…", "reference": "ORD-1-L2-P1", "kind": "delivery", "status": "created",
+             "hopIndex": 1, "hopCount": 2, "partIndex": 1, "partCount": 3, "quantity": 4,
+             "serviceLevel": "express",
+             "transportServiceId": "…",
+             "fromHub": { "name": "Kolkata Major", "role": "major", "zoneName": "Bengal" },
+             "toHub": null,
+             "expectedDeliveryAt": "…", "deliveredAt": null }],
+  "route": { "sources": [{ "name": "Pune Major", "role": "major", "zoneName": "Deccan" }],
+             "destinationZone": { "name": "West", "majorHub": { "name": "Pune Major" } } },
+  "eta": { "expectedAt": "…", "basis": "service" }
+}
+```
+
+`at_hub` appears only when a transfer leg exists; `delivered` requires every delivery leg
+to be delivered. The journey also echoes `legPlans` (the persisted hop plan written at
+dispatch) as evidence.
+
+A leg is the order's own record of movement: `hopIndex`/`hopCount` come from the plan, and
+each hub summary carries `zoneName`, so a leg reads as cross-zone (Pune Major in Deccan →
+Kolkata Major in Bengal) rather than as two bare names. `eta.basis` is `service` or
+`requested` once the customer leg exists and `transfer` while the order is still sitting on
+an open hub-to-hub leg, so an order never reports no ETA while one of its legs has a promise.
+
+`POST /shipments/:shipmentId/receive` answers `{ shipment, orderId, hopComplete,
+remainingParts }`. With a capacity split (N4) a hop is received part by part: `hopComplete`
+is `false` and `remainingParts` names how many parts are still in transit, which is exactly
+when no next leg is released. Receiving the same part twice stays
+`409 TRANSFER_ALREADY_RECEIVED`.
+
+The generic status route keeps shipments and hub stock in step: a `transfer` leg never
+accepts `delivered` (`409 TRANSFER_REQUIRES_RECEIPT` — the receive gate is the only way in)
+and never accepts `cancelled` once it has left its hub (`409 TRANSFER_CANNOT_BE_CANCELLED`,
+because the units are already out of the source hub). `allowedNextStatuses` on a transfer
+resource therefore omits both.
+
+Hub-to-hub movement (workstream N5, implemented):
+
+- Dispatch plans the hub chain per allocation and creates only the first hop. A transfer
+  hop writes `transfer_out` at the sourcing hub and creates a `transfer` leg; a delivery
+  hop writes `dispatch` and creates a `delivery` leg, as before. Each hop is stored in
+  `orderLegPlans`.
+- `POST /shipments/:shipmentId/receive` books a transfer in: it writes `transfer_in` into
+  the planned storage area at the receiving hub, marks the leg delivered, and creates the
+  next planned hop (another transfer, or the customer delivery) in the same transaction.
+  The customer leg therefore cannot exist before the receipt.
+- Refusals: `404 SHIPMENT_NOT_FOUND`, `409 NOT_A_TRANSFER`, `409 TRANSFER_PLAN_MISSING`,
+  `409 HUB_STORAGE_REQUIRED` (the hub is not attached to the planned storage area),
+  `409 TRANSFER_ALREADY_RECEIVED` (a second receipt never repeats the movement),
+  `409 TRANSFER_CANCELLED` (a cancelled transfer cannot be booked in).
+
+Allocation is deterministic: candidate `(hub, storage area, batch)` rows are ranked by
+distance to the destination plus freshness and area-occupancy penalties. When the nearest
+hubs cannot
+serve a line, the allocator continues down the ranking and splits the line across hubs.
+Partial fills are returned as `partially_allocated`; they are never silently clamped.
+Each reservation is an `inventory.reserved` event and two ledger rows (`reservation` then
+`allocation`). Dispatch consumes each reserved allocation with a `dispatch` movement and
+creates one `delivery` shipment leg per allocation, linked by `orderId`. Cancellation and
+reservation expiry write `reservation_release`, which frees both open holds and allocated
+commitments.
+
+Allocation is network-aware (ADR 0020): a minor or satellite outside its configured
+coverage is skipped, while a major can serve across zones.
+
+Still Phase 3.6/4 work: per-service capacity splitting, returns/RMA, adjustments,
+production/replenishment, analytics (`fill-rate`, `write-offs`, coverage gaps), and the
+planned simulation/integration routes. See `WORKSTREAM_PHASE3_5_NETWORK.md`.
 
 Stock reads return derived values and must state the ledger `asOf` time. No endpoint
 accepts a client-supplied absolute stock count; stock changes only through a movement.

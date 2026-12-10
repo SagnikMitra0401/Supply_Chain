@@ -9,15 +9,22 @@ import {
   createShipment,
   errorMessage,
   getAnalyticsOverview,
+  getAnalyticsNetwork,
   getAnalyticsThroughput,
   getShipment,
   listCarriers,
   listHubs,
+  listStorageAreas,
+  createStorageArea,
+  updateStorageArea,
+  addHubToStorageArea,
+  removeHubFromStorageArea,
   listMapShipments,
   listShipmentAudit,
   listShipmentEvents,
   listShipments,
   loadSession,
+  receiveTransfer,
   resolveShipmentException,
   signIn,
   signOut,
@@ -33,6 +40,10 @@ import ShipmentCreate from './map/ShipmentCreate.jsx';
 import FilterBar from './map/FilterBar.jsx';
 import Header from './shell/Header.jsx';
 import LoginScreen from './session/LoginScreen.jsx';
+import StorageAreaManager from './storageAreas/StorageAreaManager.jsx';
+import InventoryView from './fulfillment/InventoryView.jsx';
+import OrdersView from './fulfillment/OrdersView.jsx';
+import NetworkView from './network/NetworkView.jsx';
 import {
   EMPTY_FILTERS,
   activeFilterCount,
@@ -63,6 +74,7 @@ function realtimeEnabled() {
 const MUTATE_ROLES = new Set(['org_admin', 'ops_manager', 'dispatcher']);
 const AUDIT_ROLES = new Set(['org_admin', 'ops_manager']);
 const CARRIER_WRITE_ROLES = new Set(['org_admin', 'ops_manager']);
+const STORAGE_AREA_MANAGE_ROLES = new Set(['org_admin', 'ops_manager']);
 const EXCEPTION_ACKNOWLEDGE_ROLES = new Set(['org_admin', 'ops_manager', 'dispatcher']);
 const EXCEPTION_RESOLVE_ROLES = new Set(['org_admin', 'ops_manager']);
 const EMPTY_DRAFT = { active: false, step: null, origin: null, destination: null };
@@ -120,17 +132,28 @@ export default function App() {
   const [analyticsDays, setAnalyticsDays] = useState(DEFAULT_ANALYTICS_DAYS);
   const [analyticsOverview, setAnalyticsOverview] = useState(null);
   const [analyticsThroughput, setAnalyticsThroughput] = useState(null);
+  const [analyticsNetwork, setAnalyticsNetwork] = useState(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsRefreshing, setAnalyticsRefreshing] = useState(false);
   const [analyticsError, setAnalyticsError] = useState(null);
   const [hubs, setHubs] = useState([]);
   const [hubsAvailable, setHubsAvailable] = useState(true);
   const [hubsError, setHubsError] = useState(null);
+  const [storageAreas, setStorageAreas] = useState([]);
+  const [storageAreasLoading, setStorageAreasLoading] = useState(false);
+  const [storageAreasError, setStorageAreasError] = useState(null);
+  const [storageAreaActionError, setStorageAreaActionError] = useState(null);
+  const [storageAreaNotice, setStorageAreaNotice] = useState(null);
+  const [storageAreaBusy, setStorageAreaBusy] = useState(false);
+  // N6: a database that still holds the old zone collections reports it, so the
+  // panel can say why it is empty instead of looking like lost data.
+  const [storageAreaMigration, setStorageAreaMigration] = useState(null);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState(null);
   const [pollTick, setPollTick] = useState(0);
   const [pushState, setPushState] = useState('poll');
   const [mobileView, setMobileView] = useState('map');
+  const [activeView, setActiveView] = useState('shipments');
   const selectedIdRef = useRef(null);
 
   const activeOrganization =
@@ -209,6 +232,56 @@ export default function App() {
     );
   }, []);
 
+  const refreshStorageAreas = useCallback(async () => {
+    setStorageAreasLoading(true);
+    const response = await listStorageAreas();
+    setStorageAreasLoading(false);
+
+    if (response.ok) {
+      setStorageAreas(response.body?.storageAreas ?? []);
+      setStorageAreaMigration(
+        response.body?.migrationRequired
+          ? { required: true, hint: response.body?.migrationHint ?? null }
+          : null,
+      );
+      setStorageAreasError(null);
+      return;
+    }
+
+    setStorageAreas([]);
+    setStorageAreasError(errorMessage(response));
+  }, []);
+
+  const runStorageAreaAction = async (action, successMessage) => {
+    setStorageAreaBusy(true);
+    setStorageAreaActionError(null);
+    setStorageAreaNotice(null);
+
+    const response = await action();
+    setStorageAreaBusy(false);
+
+    if (!response.ok) {
+      setStorageAreaActionError(errorMessage(response));
+      return false;
+    }
+
+    await refreshStorageAreas();
+    if (successMessage) setStorageAreaNotice(successMessage);
+    return true;
+  };
+
+  const handleCreateStorageArea = (input) =>
+    runStorageAreaAction(() => createStorageArea(input), `Added ${input.name.trim()}.`);
+
+  const handleUpdateStorageArea = (storageAreaId, patch) =>
+    runStorageAreaAction(() => updateStorageArea(storageAreaId, patch), 'Storage area updated.');
+
+  const handleAddHubToStorageArea = (storageAreaId, hubId) =>
+    runStorageAreaAction(() => addHubToStorageArea(storageAreaId, hubId), 'Hub added to the storage area.');
+
+  const handleRemoveHubFromStorageArea = (storageAreaId, hubId) =>
+    runStorageAreaAction(() => removeHubFromStorageArea(storageAreaId, hubId), 'Hub removed from the storage area.');
+
   useEffect(() => {
     let cancelled = false;
 
@@ -218,7 +291,7 @@ export default function App() {
       if (response.ok) {
         setSession(response.body);
         setSessionError(null);
-        await Promise.all([refreshCarriers(), refreshHubs()]);
+        await Promise.all([refreshCarriers(), refreshHubs(), refreshStorageAreas()]);
         return;
       }
 
@@ -229,7 +302,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [refreshCarriers, refreshHubs]);
+  }, [refreshCarriers, refreshHubs, refreshStorageAreas]);
 
   const query = useMemo(() => buildShipmentQuery(filters), [filters]);
   const mapQuery = useMemo(() => addViewport(query, viewport), [query, viewport]);
@@ -448,15 +521,19 @@ export default function App() {
   );
 
   const readAnalytics = useCallback(async () => {
-    const [overviewResponse, throughputResponse] = await Promise.all([
+    const [overviewResponse, throughputResponse, networkResponse] = await Promise.all([
       getAnalyticsOverview(analyticsQuery),
       getAnalyticsThroughput(analyticsQuery),
+      getAnalyticsNetwork(analyticsQuery),
     ]);
-    const failed = [overviewResponse, throughputResponse].find((response) => !response.ok);
+    const failed = [overviewResponse, throughputResponse, networkResponse].find(
+      (response) => !response.ok,
+    );
 
     return {
       overview: overviewResponse.ok ? (overviewResponse.body?.overview ?? null) : null,
       throughput: throughputResponse.ok ? (throughputResponse.body?.throughput ?? null) : null,
+      network: networkResponse.ok ? (networkResponse.body?.network ?? null) : null,
       error: failed ? errorMessage(failed) : null,
     };
   }, [analyticsQuery]);
@@ -465,6 +542,7 @@ export default function App() {
     if (!session) {
       setAnalyticsOverview(null);
       setAnalyticsThroughput(null);
+      setAnalyticsNetwork(null);
       setAnalyticsError(null);
       setAnalyticsLoading(false);
       return undefined;
@@ -478,6 +556,7 @@ export default function App() {
 
       setAnalyticsOverview(result.overview);
       setAnalyticsThroughput(result.throughput);
+      setAnalyticsNetwork(result.network);
       setAnalyticsError(result.error);
       setAnalyticsLoading(false);
     });
@@ -494,6 +573,7 @@ export default function App() {
     const result = await readAnalytics();
     setAnalyticsOverview(result.overview);
     setAnalyticsThroughput(result.throughput);
+    setAnalyticsNetwork(result.network);
     setAnalyticsError(result.error);
     setAnalyticsRefreshing(false);
   }, [session, readAnalytics]);
@@ -532,7 +612,7 @@ export default function App() {
     setCreateNotice(null);
     setActionNotice(null);
     setMobileView('map');
-    await Promise.all([refreshCarriers(), refreshHubs()]);
+    await Promise.all([refreshCarriers(), refreshHubs(), refreshStorageAreas()]);
   };
 
   const handleSignOut = async () => {
@@ -631,7 +711,7 @@ export default function App() {
     setAnalyticsOverview(null);
     setAnalyticsThroughput(null);
     setAnalyticsError(null);
-    await Promise.all([refreshCarriers(), refreshHubs(), refreshAnalytics()]);
+    await Promise.all([refreshCarriers(), refreshHubs(), refreshStorageAreas(), refreshAnalytics()]);
   };
 
   const handleSelect = useCallback((identity) => {
@@ -840,6 +920,44 @@ export default function App() {
       'Exception resolved.',
       setExceptionError,
     );
+  // ADR 0022 §5: the Shipments panel receives a hub-to-hub transfer itself, so
+  // the operator does not have to switch views. The receipt books the stock in
+  // and releases the next leg; the notice says which of the two happened.
+  const handleReceive = async (shipmentId) => {
+    if (!shipmentId) return false;
+
+    setMutating(true);
+    setMutationError(null);
+
+    const response = await receiveTransfer(shipmentId);
+
+    if (!response.ok) {
+      setMutating(false);
+      setMutationError(errorMessage(response));
+      return false;
+    }
+
+    const updated = response.body.shipment;
+    setShipments((previous) =>
+      previous.map((entry) => (entry.id === updated.id ? updated : entry)),
+    );
+
+    const history = await readEvents(updated.id);
+    setEvents(history.events);
+    setEventsError(history.error);
+    setMutating(false);
+
+    const hub = hubs.find((entry) => entry.id === updated.toHubId)?.name ?? 'the destination hub';
+    const remaining = Number(response.body.remainingParts ?? 0);
+    setActionNotice(
+      response.body.hopComplete === false && remaining > 0
+        ? `Received ${updated.reference} at ${hub}. ${remaining} part(s) of this hop are still in transit, so the next leg waits.`
+        : `Received ${updated.reference} at ${hub}. Every part has arrived and the next leg is released.`,
+    );
+    await refreshAnalytics();
+    return true;
+  };
+
   const handleCreateCarrier = async (name) => {
     setCarrierCreating(true);
     setCarrierFormError(null);
@@ -881,6 +999,9 @@ export default function App() {
   const canWriteCarriers = Boolean(
     activeOrganization && CARRIER_WRITE_ROLES.has(activeOrganization.role),
   );
+  const canManageStorageAreas = Boolean(
+    activeOrganization && STORAGE_AREA_MANAGE_ROLES.has(activeOrganization.role),
+  );
   const filterCount = activeFilterCount(filters);
   const emptyNote =
     filterCount > 0
@@ -904,6 +1025,9 @@ export default function App() {
         exceptionCount={exceptionCount}
         mode={filters.mode}
         pushState={pushState}
+        activeView={activeView}
+        storageAreaCount={storageAreas.length}
+        onSelectView={setActiveView}
         canCreate={canMutate}
         switching={switching}
         switchError={switchError ?? sessionError}
@@ -996,83 +1120,122 @@ export default function App() {
       ) : null}
 
       <main className="workspace" data-view={mobileView}>
-        <ShipmentList
-          shipments={sortedShipments}
-          selectedId={selectedId}
-          onSelect={handleSelect}
-          emptyNote={shipmentsError ?? emptyNote}
-          sort={sort}
-          onSort={handleSort}
-          carriers={carriers}
-        />
-        <div className="workspace__map">
-          <MapView
-            shipments={mapList}
-            fitShipments={shipments}
+        {activeView === 'storageAreas' ? (
+          <StorageAreaManager
+            storageAreas={storageAreas}
             hubs={hubs}
-            hubsAvailable={hubsAvailable}
-            selectedId={selectedId}
-            onSelect={handleSelect}
-            draft={draft}
-            pickMode={pickMode}
-            onMapPick={handleMapPick}
-            onViewportChange={handleViewportChange}
+            loading={storageAreasLoading}
+            error={storageAreasError}
+            canManage={canManageStorageAreas}
+            busy={storageAreaBusy}
+            actionError={storageAreaActionError}
+            notice={storageAreaNotice}
+            onCreateStorageArea={handleCreateStorageArea}
+            onUpdateStorageArea={handleUpdateStorageArea}
+            onAddHub={handleAddHubToStorageArea}
+            onRemoveHub={handleRemoveHubFromStorageArea}
+            onRefresh={refreshStorageAreas}
+            migration={storageAreaMigration}
           />
-        </div>
-        <div className="rail">
-          {canMutate && draft.active ? (
-            <ShipmentCreate
-              draft={draft}
-              form={form}
-              creating={creating}
-              error={createError}
-              notice={createNotice}
-              session={session}
+        ) : activeView === 'inventory' ? (
+          <InventoryView
+            hubs={hubs}
+            storageAreas={storageAreas}
+            canWrite={canMutate}
+            migration={storageAreaMigration}
+          />
+        ) : activeView === 'orders' ? (
+          <OrdersView
+            hubs={hubs}
+            canWrite={canMutate}
+            allowedModes={session?.allowedModes ?? ['live']}
+          />
+        ) : activeView === 'network' ? (
+          <NetworkView canWrite={canMutate} />
+        ) : (
+          <>
+            <ShipmentList
+              shipments={sortedShipments}
+              selectedId={selectedId}
+              onSelect={handleSelect}
+              emptyNote={shipmentsError ?? emptyNote}
+              sort={sort}
+              onSort={handleSort}
               carriers={carriers}
-              onCancel={cancelCreate}
-              onFormChange={updateForm}
-              onPickStep={handlePickStep}
-              onSubmit={handleSubmit}
             />
-          ) : (
-            <ShipmentDetail
-              shipment={selected}
-              events={events}
-              eventsLoading={eventsLoading}
-              eventsError={eventsError}
-              audit={{ entries: auditEntries, loading: auditLoading, error: auditError }}
-              canReadAudit={canReadAudit}
-              carriers={carriers}
-              carriersError={carriersError}
-              carrierAdmin={
-                canWriteCarriers
-                  ? {
-                      creating: carrierCreating,
-                      error: carrierFormError,
-                      onCreate: handleCreateCarrier,
-                    }
-                  : null
-              }
-              canUpdate={canMutate}
-              canAcknowledgeException={canAcknowledgeException}
-              canResolveException={canResolveException}
-              busy={mutating}
-              error={mutationError}
-              exceptionError={exceptionError}
-              onStatusChange={handleStatusChange}
-              onAssignCarrier={handleAssignCarrier}
-              onAddNote={handleAddNote}
-              onAcknowledgeException={handleAcknowledgeException}
-              onResolveException={handleResolveException}
-              onClear={() => handleSelect(null)}
-            />
-          )}
-        </div>
+            <div className="workspace__map">
+              <MapView
+                shipments={mapList}
+                fitShipments={shipments}
+                hubs={hubs}
+                hubsAvailable={hubsAvailable}
+                selectedId={selectedId}
+                onSelect={handleSelect}
+                draft={draft}
+                pickMode={pickMode}
+                onMapPick={handleMapPick}
+                onViewportChange={handleViewportChange}
+              />
+            </div>
+            <div className="rail">
+              {canMutate && draft.active ? (
+                <ShipmentCreate
+                  draft={draft}
+                  form={form}
+                  creating={creating}
+                  error={createError}
+                  notice={createNotice}
+                  session={session}
+                  carriers={carriers}
+                  onCancel={cancelCreate}
+                  onFormChange={updateForm}
+                  onPickStep={handlePickStep}
+                  onSubmit={handleSubmit}
+                />
+              ) : (
+                <ShipmentDetail
+                  shipment={selected}
+                  events={events}
+                  eventsLoading={eventsLoading}
+                  eventsError={eventsError}
+                  audit={{ entries: auditEntries, loading: auditLoading, error: auditError }}
+                  canReadAudit={canReadAudit}
+                  carriers={carriers}
+                  hubs={hubs}
+                  carriersError={carriersError}
+                  carrierAdmin={
+                    canWriteCarriers
+                      ? {
+                          creating: carrierCreating,
+                          error: carrierFormError,
+                          onCreate: handleCreateCarrier,
+                        }
+                      : null
+                  }
+                  canUpdate={canMutate}
+                  canAcknowledgeException={canAcknowledgeException}
+                  canResolveException={canResolveException}
+                  busy={mutating}
+                  error={mutationError}
+                  exceptionError={exceptionError}
+                  onStatusChange={handleStatusChange}
+                  onAssignCarrier={handleAssignCarrier}
+                  onAddNote={handleAddNote}
+                  onAcknowledgeException={handleAcknowledgeException}
+                  onResolveException={handleResolveException}
+                  onReceive={handleReceive}
+                  onClear={() => handleSelect(null)}
+                />
+              )}
+            </div>
+          </>
+        )}
       </main>
 
       <AnalyticsPanel
         overview={analyticsOverview}
         throughput={analyticsThroughput}
+        network={analyticsNetwork}
         loading={analyticsLoading}
         refreshing={analyticsRefreshing}
         error={analyticsError}

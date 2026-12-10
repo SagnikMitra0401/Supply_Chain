@@ -49,6 +49,11 @@ A shipment is one **transport leg**, not the fulfillment aggregate (ADR 0012).
 - `reference`
 - `kind`: `transfer | delivery | return` (default `delivery` for pre-fulfillment records)
 - `orderId` (nullable; set when the leg fulfils an order)
+- `legPlanId` (nullable): the `orderLegPlans` hop this leg is one part of
+- `partIndex`, `partCount` (1-based; `partCount` is 1 when the hop was not split)
+- `quantity`: the units this leg carries
+- `receivedBatchId` (nullable): on a received transfer, the batch the units landed in; the
+  next hop dispatches from exactly these batches
 - `fromHubId`, `toHubId` (nullable per kind: a transfer has both, a delivery has `fromHubId`, a return has `toHubId`)
 - `mode`: `live | simulation`
 - `sourceId` or scenario reference when simulated
@@ -56,7 +61,9 @@ A shipment is one **transport leg**, not the fulfillment aggregate (ADR 0012).
 - `carrierId`
 - `origin`: GeoJSON Point + label/address reference
 - `destination`: GeoJSON Point + label/address reference
-- `currentLocation`: GeoJSON Point or null
+- `currentLocation`: GeoJSON Point or null. A dispatched order leg starts at its hub's
+  coordinates with `locationType: operator_reported`, because the operator has just handed the
+  stock over there; it is never an estimate.
 - `locationType`
 - `locationObservedAt`
 - `locationAccuracyMeters` (optional)
@@ -124,7 +131,9 @@ match `receivedAt`, the ingestion-order field that actually exists.
 Indexes:
 
 - Unique `{ organizationId: 1, eventId: 1 }`.
-- Unique `{ organizationId: 1, shipmentId: 1, sequence: 1 }`.
+- Unique partial `{ organizationId: 1, shipmentId: 1, sequence: 1 }` where
+  `shipmentId` is an ObjectId. Fulfillment events (`order.placed`, `inventory.received`, …)
+  carry `shipmentId: null` and `sequence: 0`, so they must not collide with each other.
 - `{ organizationId: 1, shipmentId: 1, occurredAt: 1 }`.
 - `{ organizationId: 1, receivedAt: 1 }` for ingestion-order scans.
 
@@ -144,7 +153,11 @@ Indexes:
 - `name`
 - `location` (GeoJSON Point)
 - `geofence` (optional geometry, not written in Phase 1)
-- `tier`: `major | local` (ADR 0012). Major hubs feed local hubs; local hubs serve consumers. The model allows more levels later without a schema change.
+- `tier`: `major | local` (ADR 0012, legacy). Kept in sync with `networkRole` for older readers.
+- `networkRole`: `major | minor | satellite` (ADR 0020). Absent until an operator places the hub; the API exposes `effectiveRole`, which maps legacy `tier` to a role.
+- `networkZoneId`: geographic zone (`networkZones`); required for major/minor, `null` for satellite.
+- `parentHubId`: satellite only; must reference a major hub.
+- `coverageRadiusKm`: optional minor/satellite delivery coverage; forbidden for a major (it covers the whole zone).
 - `region`: region code used by production and replenishment (ADR 0013)
 - `status`: `active`
 - `createdAt`, `updatedAt`
@@ -153,22 +166,84 @@ Indexes:
 
 - `{ organizationId: 1, name: 1 }` (existing).
 - `2dsphere` on `location` (existing).
-- `{ organizationId: 1, tier: 1 }` for network queries.
+- `{ organizationId: 1, tier: 1 }` for legacy network queries.
+- `{ organizationId: 1, networkZoneId: 1 }` named `network_zone_members`.
+- Unique partial `{ organizationId: 1, networkZoneId: 1 }` named `network_one_major_per_zone`, where `networkRole = 'major'` and `networkZoneId` is an ObjectId (ADR 0020: exactly one major per zone).
 
-### `hubZones`
+### `networkZones`
 
-Capacity is pooled per zone, not per product (ADR 0014). A hub has one or more.
+The **geographic** zone (ADR 0020). Not the storage area below: a network zone owns the
+hub hierarchy and the delivery extent, never capacity. "Zone" without a qualifier means
+this geographic zone; the storage concept was renamed to `storageAreas` by N6.
 
 - `_id`
 - `organizationId`
-- `hubId`
-- `name` (for example `ambient`, `cold`, `hazardous`)
-- `capacityUnits`: integer, total units the zone can hold across all products
+- `name` (organization-defined, for example `West`), unique per organization
+- `maxDeliveryRadiusKm` (number or `null`): the zone's extent; the API derives `estimatedAreaKm2 = πr²`
+- `notes` (nullable)
 - `createdAt`, `updatedAt`
 
 Indexes:
 
-- `{ organizationId: 1, hubId: 1, name: 1 }` unique.
+- `{ organizationId: 1, name: 1 }` unique.
+
+The major/minor/satellite hubs of a zone are read from `hubs.networkZoneId`; there is no
+denormalized member list.
+
+### `storageAreas` (ADR 0019; renamed from `zones` by N6)
+
+Capacity is pooled per storage area, not per product (ADR 0014). ADR 0019 supersedes the
+older fixed `ambient|cold|hazardous` enum: a storage area is an organization-owned named
+area and its capacity is optional (`null` means uncapped). A hub can belong to several
+storage areas. "Zone" without a qualifier means a geographic `networkZone`.
+
+- `_id`
+- `organizationId`
+- `name` (organization-defined, for example `Kolkata Ambient`)
+- `capacityUnits` (integer or `null`; total units across all products)
+- `createdAt`, `updatedAt`
+
+Indexes:
+
+- `{ organizationId: 1, name: 1 }` unique.
+
+### `hubStorageAreas` (membership; renamed from `hubZones` by N6)
+
+- `_id`, `organizationId`, `hubId`, `storageAreaId`, `createdAt`
+
+Indexes:
+
+- `{ organizationId: 1, hubId: 1, storageAreaId: 1 }` unique.
+- `{ organizationId: 1, storageAreaId: 1 }`.
+
+N6 also renamed the field on `allocations`, `stockBatches`, `stockLevels` and
+`inventoryMovements` (`zoneId` → `storageAreaId`), `products.defaultZoneId` →
+`defaultStorageAreaId`, and `orderLegPlans.fromZoneId|toZoneId` →
+`fromStorageAreaId|toStorageAreaId`. The one-way migration
+(`backend/scripts/migrate-storage-areas.js`) renames the two collections and these fields;
+it never changes a movement's meaning, so the ledger folds to the same totals. Because the
+API creates `storageAreas` and `hubStorageAreas` when it starts, the migration also
+**merges** the old documents into an existing target and then drops the legacy collection
+(the migration test asserts both the rename and the merge case, with equal folds).
+
+### `transportServices`
+
+Organization-owned transport catalogue (ADR 0021). Services are reference data, not a
+money system: no tariffs, invoices or settlement live here.
+
+- `_id`, `organizationId`
+- `code` (unique per organization, upper case, `ROAD-24`)
+- `name`
+- `mode`: `road | rail | air | sea`
+- `serviceLevel`: `standard | express | scheduled`
+- `transitHours` (door-to-door transit for one leg; the only computed-promise input)
+- `capacityUnits` (integer or `null`; per-leg capacity, enforced when order dispatch splits legs — workstream N4)
+- `active` (boolean), `notes`
+- `createdAt`, `updatedAt`
+
+Indexes:
+
+- `{ organizationId: 1, code: 1 }` unique.
 
 ### `products`
 
@@ -178,7 +253,7 @@ Indexes:
 - `name`
 - `categoryId`
 - `unit` (for example `kg`, `each`)
-- `zoneName`: which hub zone this product is stored in (`ambient`, `cold`, …)
+- `defaultStorageAreaId` (nullable; optional placement hint, ADR 0019; renamed by N6)
 - `shelfLifeDays` (nullable for non-perishables)
 - `shelfLifeBufferRatio`: fraction of shelf life before which a batch is "at risk" (ADR 0014)
 - `serialised`: boolean
@@ -200,11 +275,11 @@ Physical stock identity. A product's stock is the sum of its batches.
 
 - `_id`
 - `organizationId`
-- `hubId`, `zoneName`
+- `hubId`, `storageAreaId`
 - `productId`
 - `lotCode` (nullable)
 - `serialCode` (nullable; present only for serialised products)
-- `quantity`: current physical quantity **derived** from ledger movements
+- `quantity`: current physical quantity **derived** from ledger movements; never stored on the batch
 - `expiryAt` (nullable)
 - `receivedAt`
 - `status`: `available | quarantine | expired | written_off`
@@ -223,7 +298,7 @@ The append-only ledger (ADR 0011). Every stock change is one row. Never update o
 - `_id`
 - `organizationId`
 - `mode`: `live | simulation` — **part of the ledger key**, so simulated and live stock never fold together
-- `hubId`, `zoneName`
+- `hubId`, `storageAreaId`
 - `productId`, `batchId`
 - `type`: `receipt | reservation | reservation_release | allocation | transfer_out | transfer_in | dispatch | return_quarantine | return_restock | write_off`
 - `quantity`: signed integer (in/out direction is implied by `type`)
@@ -233,7 +308,16 @@ The append-only ledger (ADR 0011). Every stock change is one row. Never update o
 - `effectiveAt` (clock-aware, ADR 0013), `occurredAt`
 - `createdAt`
 
-Ledger key for folding: `(organizationId, mode, hubId, productId, batchId)`.
+Ledger key for folding: `(organizationId, mode, hubId, storageAreaId, productId, batchId)`.
+
+Fold rules (ADR 0011/0019): `onHand` changes only for physical types; `openHolds =
+max(0, reservations - releases - allocations)`; `committed = max(0, allocations -
+dispatches - transfer_outs - releases)`; `available = onHand - openHolds - committed -
+quarantined`. An allocation records both a `reservation` row and an `allocation` row, so
+the hold becomes a commitment exactly once. A cancellation or expiry writes
+`reservation_release`. A `transfer_out` settles the commitment the same way a `dispatch`
+does, because the units are leaving this hub on another leg; the receiving hub books them
+in with `transfer_in` (ADR 0022, workstream N5).
 
 Indexes:
 
@@ -250,13 +334,15 @@ The fulfillment aggregate (ADR 0012).
 - `reference`
 - `destination`: GeoJSON Point + address reference (personal data — see `SECURITY_COMPLIANCE.md`)
 - `requestedDeliveryFrom`, `requestedDeliveryTo`
+- `serviceLevel`: `standard | express | scheduled` (default `standard`, ADR 0021)
+- `transportServiceId` (nullable): a pinned active `transportServices` document; its level must match `serviceLevel`
 - `status`: `placed | allocating | partially_allocated | allocated | fulfilled | cancelled | closed`
 - `mode`: `live | simulation`
 - `createdAt`, `updatedAt`
 
 Indexes:
 
-- `{ organizationId: 1, reference: 1 }` unique.
+- `{ organizationId: 1, referenceNormalized: 1 }` unique (the typed `reference` is preserved).
 - `{ organizationId: 1, status: 1, createdAt: -1 }`.
 
 ### `orderLines`
@@ -267,17 +353,58 @@ Indexes:
 
 - `_id`
 - `organizationId`
-- `orderLineId`, `orderId`
-- `hubId`, `zoneName`, `productId`, `batchId`
+- `orderId`, `orderLineId`
+- `hubId`, `storageAreaId`, `productId`, `batchId`
 - `quantity`
 - `status`: `proposed | reserved | dispatched | cancelled`
 - `score` and `reason` (the explainable ranking that chose this hub — ADR 0015)
+- `reservedUntil` (reservation expiry), `dispatchedAt`
 - `createdAt`, `updatedAt`
 
 Indexes:
 
 - `{ organizationId: 1, orderId: 1 }`.
+
+### `orderLegPlans` (ADR 0022, workstream N5)
+
+The ordered hop plan for an order, written at dispatch. It is evidence, not a second
+source of truth: the journey still recomputes from allocations and legs.
+
+- `_id`, `organizationId`, `orderId`, `allocationId`, `orderLineId`, `productId`
+- `sequence`: 1-based position in the order's plan (unique per order)
+- `hopIndex`, `hopCount`: position in, and length of, this allocation's chain
+- `kind`: `transfer | delivery`
+- `quantity`
+- `fromHubId`, `fromZoneId`, `toHubId` (null for a delivery), `toZoneId` (the receiving
+  storage area; null for a delivery)
+- `batchId`: the batch the hop's stock starts from (the reservation for the first hop, the
+  arrival batch for later hops). The parts themselves record `receivedBatchId`, which is how
+  a split hop's next leg knows exactly which batches to dispatch from
+- `serviceLevel`, `transportServiceId`
+- `status`: `planned | created | received`; a split hop stays `created` until its last part
+  arrives (its undelivered parts are the record of what is still open)
+- `shipmentId` (the first leg of the hop), `shipmentIds` (every part), `receivedAt`
+- `createdAt`, `updatedAt`
+
+Indexes: `{ organizationId: 1, orderId: 1, sequence: 1 }` unique;
+`{ organizationId: 1, shipmentId: 1 }`.
+
+Planning (ADR 0020 §4): stock at the zone's major with a destination inside a minor's
+coverage → transfer major → that minor, then delivery; cross-zone → transfer major →
+major, then delivery; a minor or satellite consolidates at its own major first; a hub can
+only receive a transfer when a storage area is attached to it. With no network zone
+configured the plan is a single delivery leg, which is the pre-N5 behaviour.
+
+### Order journey (derived, no collection)
+
+Progress is a read model over `customerOrders`, `allocations`, `shipments` legs and hubs
+(ADR 0022). Stages: `placed → allocated → dispatched → in_transit → at_hub → delivered`,
+with `at_hub` present only when a transfer leg exists. `GET /api/v1/orders/:id/journey`
+returns the stages, percent, legs, source hubs, destination zone and the `legPlans`
+evidence. Nothing stores a stage counter, and no event must be replayed to repair it.
 - `{ organizationId: 1, batchId: 1, status: 1 }`.
+- `{ organizationId: 1, status: 1, reservedUntil: 1 }` for expiry sweeps.
+- `{ organizationId: 1, orderId: 1, status: 1 }` for dispatch/cancel scans.
 
 ### `returns` (RMA)
 
@@ -437,6 +564,10 @@ Use purpose limitation and minimization. Retention periods must be decided with 
   ledger and reports drift; a non-zero drift is an incident, not a rounding error.
 - A movement that would drive `available` below zero is rejected by the domain, not
   clamped. This is enforced inside a transaction or an atomic conditional update.
+- A read that must see the transaction's own earlier writes passes the session to the
+  cursor: `find(filter, { session })`. The driver ignores an options argument on
+  `toArray`, so `toArray({ session })` reads outside the transaction and a multi-step
+  hand-off (arrival plus next hop) would be checked against stale rows.
 
 ## 5. Aggregation pipeline catalogue
 
@@ -457,6 +588,8 @@ Implement and test named pipelines:
 - `batchExpiryRisk` — batches inside the shelf-life buffer
 - `allocationDistanceByOrder` — how far goods travel to reach a consumer
 - `hubZoneUtilisation` — occupancy ÷ capacity over time
+- `hubToHubVolume` — transfer legs by origin/destination role and zone (Phase 3.6)
+- `zoneCoverageGaps` — destinations served by a major because no minor covered them (Phase 3.6)
 
 Each pipeline must:
 

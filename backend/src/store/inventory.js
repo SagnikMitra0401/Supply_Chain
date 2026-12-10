@@ -1,3 +1,4 @@
+import { HttpError } from '../auth/httpError.js';
 import { ValidationError } from '../domain/validation.js';
 import { directionFor, validateMovementInput } from '../domain/inventory.js';
 import { foldMovements } from '../domain/stockFold.js';
@@ -13,10 +14,12 @@ export function createInventoryStore(db) {
       const fields = validateMovementInput(movement);
       const organization = toObjectId(movement.organizationId);
       const hub = toObjectId(movement.hubId);
+      const zone = toObjectId(movement.storageAreaId);
       const product = toObjectId(movement.productId);
       const batch = toObjectId(movement.batchId);
       if (!organization) throw new ValidationError('organizationId is invalid.');
       if (!hub) throw new ValidationError('hubId is invalid.');
+      if (!zone) throw new ValidationError('storageAreaId is invalid.');
       if (!product) throw new ValidationError('productId is invalid.');
       if (!batch) throw new ValidationError('batchId is invalid.');
 
@@ -25,7 +28,7 @@ export function createInventoryStore(db) {
         organizationId: organization,
         mode: movement.mode,
         hubId: hub,
-        zoneName: movement.zoneName,
+        storageAreaId: zone,
         productId: product,
         batchId: batch,
         type: fields.type,
@@ -40,6 +43,24 @@ export function createInventoryStore(db) {
         occurredAt: movement.occurredAt ?? now,
         createdAt: now,
       };
+
+      // Enforce the ledger invariant before the write, inside the caller's
+      // transaction. A reservation or allocation that would make the batch
+      // available negative is rejected, never clamped (FR-FUL-06). The session
+      // must go on `find`, not `toArray`: only a cursor opened with the session
+      // sees movements this transaction has already written.
+      const priorRows = await movements
+        .find({ organizationId: organization, mode: document.mode, batchId: batch }, sessionOptions(session))
+        .sort({ createdAt: 1, _id: 1 })
+        .toArray();
+      const projected = foldMovements([...priorRows, document]);
+      if (projected.available < 0) {
+        throw new HttpError(
+          409,
+          'INSUFFICIENT_STOCK',
+          'This movement would make available stock negative.',
+        );
+      }
 
       const { insertedId } = await movements.insertOne(document, session ? { session } : {});
       return { ...document, _id: insertedId };
@@ -78,27 +99,46 @@ export function createInventoryStore(db) {
       if (!organization || !batch) return foldMovements([]);
 
       const rows = await movements
-        .find({ organizationId: organization, mode, batchId: batch })
+        .find({ organizationId: organization, mode, batchId: batch }, sessionOptions(session))
         .sort({ createdAt: 1, _id: 1 })
-        .toArray(session ? { session } : {});
+        .toArray();
 
       return foldMovements(rows);
     },
 
-    // Pooled zone occupancy (ADR 0014): onHand across every batch in a zone,
-    // regardless of product. `excludeBatchId` lets a receipt from an existing
-    // batch avoid counting itself twice when re-checking capacity.
-    async zoneOccupancy({ organizationId, mode = 'live', hubId, zoneName, session }) {
+    // Pooled zone occupancy (ADR 0014, ADR 0019): onHand for every batch that
+    // sits in this zone. A zone can be shared by several hubs, so occupancy is
+    // measured across all hubs in it, which is the physical truth of shared
+    // space. `hubId` narrows it to a single hub when detaching one.
+    async storageAreaOccupancy({ organizationId, mode = 'live', hubId, storageAreaId, session }) {
       const organization = toObjectId(organizationId);
-      const hub = toObjectId(hubId);
-      if (!organization || !hub) return 0;
+      const zone = toObjectId(storageAreaId);
+      if (!organization || !zone) return 0;
+
+      const filter = { organizationId: organization, mode, storageAreaId: zone };
+      if (hubId !== undefined && hubId !== null) {
+        const hub = toObjectId(hubId);
+        if (!hub) return 0;
+        filter.hubId = hub;
+      }
 
       const rows = await movements
-        .find({ organizationId: organization, mode, hubId: hub, zoneName })
+        .find(filter, sessionOptions(session))
         .sort({ createdAt: 1, _id: 1 })
-        .toArray(session ? { session } : {});
+        .toArray();
 
-      return foldMovements(rows).onHand;
+      // Quarantined returns are physically present even though the fold keeps
+      // them out of on-hand (they are not promiseable). Capacity measures space,
+      // so include them here.
+      const quarantined = rows
+        .filter((row) => row.type === 'return_quarantine')
+        .reduce((total, row) => total + Number(row.quantity || 0), 0);
+
+      return foldMovements(rows).onHand + quarantined;
     },
   };
+}
+
+function sessionOptions(session) {
+  return session ? { session } : {};
 }

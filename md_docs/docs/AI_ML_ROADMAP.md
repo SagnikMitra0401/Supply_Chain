@@ -116,7 +116,7 @@ Only after Phase 3–4 produce real movement history:
   can be transferred to a hub with demand instead of written off.
 - **Allocation ranking** — learn the weights that combine distance, availability,
   pooled capacity and freshness; keep the deterministic weights as the fallback.
-- **Hub capacity planning** — project zone utilisation from order flow.
+- **Hub capacity planning** — project storage-area utilisation from order flow.
 
 Each must report a baseline comparison, carry a model version, and be disableable.
 

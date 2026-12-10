@@ -62,6 +62,12 @@ vi.mock('../../src/api/client.js', () => ({
   signOut: vi.fn(),
   listCarriers: vi.fn(async () => ({ ok: true, status: 200, body: { carriers: [] } })),
   listHubs: api.listHubs,
+  listStorageAreas: vi.fn(async () => ({ ok: true, status: 200, body: { storageAreas: [] } })),
+  createStorageArea: vi.fn(),
+  updateStorageArea: vi.fn(),
+  addHubToStorageArea: vi.fn(),
+  removeHubFromStorageArea: vi.fn(),
+  listHubStorageAreas: vi.fn(),
   switchOrganization: vi.fn(),
   createCarrier: vi.fn(),
   createShipment: vi.fn(),
@@ -84,6 +90,17 @@ vi.mock('../../src/api/client.js', () => ({
     ok: true,
     status: 200,
     body: { throughput: { total: 0, days: [], pipeline: 'shipmentThroughputByDay' } },
+  })),
+  getAnalyticsNetwork: vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    body: {
+      network: {
+        pipeline: 'hubToHubVolumeByPair',
+        pairs: [],
+        coverage: { hubsWithoutZone: 0, zonesWithoutMajor: 0 },
+      },
+    },
   })),
   errorMessage: (result) =>
     result?.status === 429

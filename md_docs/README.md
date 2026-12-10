@@ -21,7 +21,9 @@
 | `WORKSTREAM_PHASE2.md` | Phase 1 close-out (batch 2) workstream plan (historical) |
 | `WORKSTREAM_PHASE2_EVENTS.md` | Earlier Phase 2 planning (historical; transport/queue decisions superseded) |
 | `WORKSTREAM_PHASE2_BUILD.md` | Phase 2 build plan, frozen contracts and lane ownership (delivered) |
-| `WORKSTREAM_PHASE3_BUILD.md` | **Current** Phase 3 fulfillment plan, frozen contracts and lane ownership |
+| `WORKSTREAM_PHASE3_BUILD.md` | Phase 3 fulfillment build plan (N1–N3 delivered; remaining scope in the Phase 3.5/3.6 plan) |
+| `WORKSTREAM_PHASE3_5_NETWORK.md` | **Current** network zones, transport services and order-journey plan; ordered slices N1–N8 and phase-coverage matrix |
+| `HANDOFF_PHASE3_5_NEXT.md` | Copy-paste hand-off prompt for the next agent (N5 delivered; next is N4 capacity split, then N7) |
 | `docs/REQUIREMENTS.md` | Functional requirements and measurable quality requirements |
 | `docs/ARCHITECTURE.md` | System boundaries, components, deployment shape and key flows |
 | `docs/MAP_UX.md` | Map-first interaction model and map behaviour |
@@ -35,7 +37,7 @@
 | `docs/ROADMAP.md` | Delivery phases and definition of done |
 | `docs/DESIGN_SYSTEM.md` | Visual language and interaction consistency |
 | `docs/DESIGN_GAPS.md` | Living design gap register with owners, criteria and status |
-| `docs/adr/` | Architecture Decision Records (`0001`–`0018`); one file per material decision |
+| `docs/adr/` | Architecture Decision Records (`0001`–`0022`); one file per material decision |
 | `docs/RESEARCH_REFERENCES.md` | Official documentation and external references checked during planning |
 
 ## Fulfillment re-plan (2026-12-06)
@@ -46,8 +48,12 @@ implementing Phase 2 onward, read these decisions:
 - ADR 0011 — inventory is an append-only movement ledger; WMS and money boundaries.
 - ADR 0012 — an order is the aggregate; shipments are legs (`transfer`/`delivery`/`return`).
 - ADR 0013 — regional production with seasonal rates on one accelerated clock.
-- ADR 0014 — pooled hub-zone capacity and FEFO spoilage/write-off.
+- ADR 0014 — pooled storage-area capacity and FEFO spoilage/write-off.
 - ADR 0015 — AI is an advisor, not an authority; deterministic-first ladder.
+- ADR 0019 — storage areas are organization-owned, optional capacity, many hubs.
+- ADR 0020 — geographic zones, one major per zone, minors inside coverage, satellites.
+- ADR 0021 — transport services catalogue, order service level, promised-time basis.
+- ADR 0022 — the order journey is derived (stages, percent, legs), including hub-to-hub legs.
 
 ## Phase 2 build decisions (2026-12-06)
 

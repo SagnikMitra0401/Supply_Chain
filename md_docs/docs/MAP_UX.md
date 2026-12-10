@@ -5,17 +5,14 @@
 
 ## 0. Scope of this document (read first)
 
-This contract currently specifies **shipment tracking only**. `PROJECT.md` §4 promises
-fulfillment workflows — map-contextual order placement, split-hub allocation previews, hub
-zone capacity pressure, and spoilage/expiry warnings — but **no fulfillment UX is specified
-here yet.** That is a deliberate deferral, not an omission:
+This contract specifies **shipment tracking plus the Phase 3 fulfillment surfaces**.
+`PROJECT.md` §4 promises map-contextual order placement, split-hub allocation, zone
+capacity pressure, and batch expiry; Inventory and Orders are now mounted in the header
+workspace switch and specified in §6 of this document.
 
-- **Fulfillment surfaces (orders, allocation preview, zone capacity, batch expiry, returns)
-  are deferred to Phase 3**, to be specified in this document alongside ADR 0011/0012/0014.
-- Until that section exists, do not invent fulfillment screens from the data model alone.
-  Propose them here first, then implement.
-- `DESIGN_SYSTEM.md` likewise has no order/allocation/zone-capacity component inventory yet.
-  Any new fulfillment surface must add its components and states there before it is styled.
+- **Returns/RMA, replenishment and analytics remain deferred** to Phase 3.5/4.
+- Any new fulfillment surface must add its components and states to `DESIGN_SYSTEM.md`
+  before it is styled.
 
 **Not deferred:** the shipment **exception surface** (§2.5 item 3) — acknowledge/resolve with
 evidence — is shipment tracking operations, not fulfillment, and is in scope now.
@@ -66,7 +63,8 @@ Organized into clearly separated sections without awkward nested scrolling:
 3. **Exception surface:** Appears only when the selected shipment carries an exception record (`shipment.exception`); a live shipment with no exception has no panel. Shows the exception **state** (`Open` / `Acknowledged` / `Resolved`) as text with a status chip, when and by whom it was **opened** (with its age), and when and by whom it was **acknowledged** and **resolved**, plus the **resolution note** once resolved. **Acknowledge** (optional note, ≤500) and **Resolve** (required reason, ≤500) are permission-gated: `org_admin` and `ops_manager` may do both, a `dispatcher` may only acknowledge, a `viewer` sees the evidence with no action controls. Both actions are audited and call `POST /api/v1/shipments/:id/exception/acknowledge` and `POST /api/v1/shipments/:id/exception/resolve`; resolve closes the exception record only and never changes shipment status. The operator inspects evidence here, then reads history below, then acts.
 4. **Shipment timeline:** Chronological events (creation, pickup, transit, delays, exceptions, delivery, notes) showing **occurrence time**, **ingestion/received time**, **source**, and **location** when present.
 5. **Purposeful operational actions:** Grouped action area respecting server permissions:
-   - Guarded status transitions (with confirmation for destructive states like `cancelled`).
+   - **Receive transfer:** a hub-to-hub transfer (`kind: "transfer"`, not yet delivered) shows its route (`from hub → to hub`) and one **Receive at <hub>** button that calls `POST /api/v1/shipments/:id/receive`. Receipt books the units into the destination hub and releases the next leg, so an operator receives the transfer in the Shipments panel without switching to Orders. The notice says whether the whole hop arrived or parts are still in transit. A delivered transfer states that it was received instead of offering the action.
+   - Guarded status transitions (with confirmation for destructive states like `cancelled`). A transfer shows only `delayed`: completion and cancellation are refused by the API, and the panel says receipt is the only completion.
    - Operational note submission (`POST /api/v1/shipments/:id/notes`).
    - Carrier assignment/reassignment and inline carrier creation.
    - Audit trail inspection (role-gated).
@@ -74,6 +72,11 @@ Organized into clearly separated sections without awkward nested scrolling:
 ### 2.6 Bottom: Non-intrusive analytics strip & drawer
 - 50px strip showing KPI counts (`Total`, `Delivered`, `Delayed`, `Exceptions`), date range (`7d` / `14d` / `30d`), timezone, freshness, and named MongoDB aggregation pipelines.
 - `Show charts` opens a fixed drawer above the strip without resizing the map; closes on `Escape` or toggle.
+- The drawer has three charts: status distribution, daily throughput, and hub-to-hub volume
+  (`hubToHubVolumeByPair`). The network chart lists each hub pair as
+  `Pune Major → Nashik Minor · 3 · 12 units` and ends with the coverage gaps
+  (`1 hub(s) without a zone · 1 zone(s) without a major`). It counts transfer legs only,
+  so a customer delivery is never counted as a hub move.
 
 ---
 
@@ -125,3 +128,97 @@ Reference elides at the tail (keeping distinguishing suffix) with full value in 
 ### 6.3 Viewport-height shell & responsive collapse
 - `html`, `body`, `#root` are `height: 100%`; `.app` is `height: 100dvh; overflow: hidden` on desktop/tablet so `scrollHeight === innerHeight` (even with the create form open). The list, detail and analytics panels are all `position: relative` (`.list, .detail` at `styles.css:876-878`, `.analytics` at its own rule), so `.visually-hidden` tables never cause phantom page scroll.
 - Below `1024px`, the three columns collapse into `Map / Shipments / Details` tabs so the map retains full width without horizontal overflow. The shell stays `height: 100dvh; overflow: hidden` at every width; the narrow layout (e.g. below `760px`) keeps that viewport-height shell and hides the less critical header meta rather than switching to a scrolling page.
+
+## 6. Fulfillment surfaces (Phase 3)
+
+The header workspace switch exposes **Shipments**, **Storage areas**, **Inventory**,
+**Orders** and **Network**. Inventory, Orders and Network are full-width sections under
+the same shell; they do not replace the shipment three-pane workspace. The **Storage
+areas** tab is the pooled-capacity area of ADR 0019 (renamed from "Zones" by N6);
+**Network** owns geographic zones and the hub hierarchy (ADR 0020).
+
+### 6.1 Inventory
+
+- A hub selector (the active hub's stock is the default) drives the read.
+- Catalogue creation (SKU, name, unit, shelf life) is a compact form; the same panel shows
+  active products. Receipts require hub, zone, product, quantity and optional lot/expiry.
+- The stock table reads derived values only: product, SKU, zone, batch, lot, on-hand,
+  reserved/committed, available, expiry. There is no editable absolute stock field.
+- Write-off requires a batch, quantity and reason (`expired`, `damaged`, `obsolete`).
+- Capacity and zone-membership errors are shown inline from the API (`ZONE_FULL`,
+  `HUB_ZONE_MISMATCH`, `INSUFFICIENT_STOCK`); the form is not cleared on failure.
+
+### 6.2 Orders
+
+- Orders use the existing `MapView` in destination-pick mode: click the map once to set the
+  destination, then enter reference, mode and one or more product lines.
+- Selecting an order opens the allocation split below the queue. Each row names the hub,
+  quantity, status and the deterministic reason (distance, available, zone occupancy,
+  expiry). The list is not re-sorted while an order is selected.
+- **Allocate** fills from the nearest ranked hub and continues to farther hubs when a line
+  is short; partial fills show `partially_allocated` with the unallocated remainder visible
+  in the line table.
+- **Dispatch** turns every reserved allocation into a `delivery` shipment leg, one per hub.
+  Each leg records the hub's coordinates as an operator-reported position, so it plots at the
+  hub immediately. The order map draws every leg's hub → destination line (indicative,
+  dashed) and, while legs are drawn, the legend carries a Routes group naming that line. The
+  order detail's **Order legs** list gives each leg's reference, hop position, kind, status,
+  `from hub (zone) → hub (zone)` or `→ customer` and its service; the same legs
+  appear in the normal shipment workspace for tracking.
+- **Cancel** releases open holds and allocated commitments. A dispatched order cannot be
+  cancelled; the API returns `409 ORDER_CLOSED`.
+- Write actions are permission-gated; readers see the same evidence with controls disabled
+  and one explanatory sentence.
+- The order form carries a **service level** and may pin a **transport service** from the
+  organization catalogue (ADR 0021). The selected order shows the service and, when a
+  service is pinned, its code.
+- Selecting an order fetches `GET /orders/:id/journey` and shows a progress bar, the stages
+  with their timestamps, and a **Source hubs** / **Destination zone** block that names each
+  hub with its zone and role (`Pune Ambient (West) · minor`) and states the destination
+  zone with its major (`West · major Pune Major`, or that no zone covers the destination),
+  plus every leg with its promised time. Each leg row is the order's own document: hop
+  position, kind, status, `from hub (zone) → hub (zone)` or `→ customer`, service level,
+  pinned transport code and promise. A dispatched order reads "dispatched", not
+  "delivered" (ADR 0022).
+- Placing a hub chooses the role for you where the API leaves no choice: a zone with no major
+  yet promotes the hub to major instead of offering a minor placement that would be refused.
+- The queue row shows `stage · percent` from the same derivation; no progress is stored on
+  the order. A second line answers "where is it now": the open leg as
+  `hub (zone) → hub (zone)` or `hub (zone) → customer`, `Delivered to customer` when every
+  leg has arrived, `Cancelled`, or `Not allocated yet` before allocation. Several open
+  parts add `+n legs`. Before any leg exists the line names the source hubs
+  (`Pune Ambient (West) +1 hub`). The labels come from the network overview
+  (`GET /network`), which groups each hub under its geographic zone; `networkZoneId` never
+  points at a storage zone. If that read fails, the queue still names the hubs from the hub
+  list and says that the zones are missing.
+  The queue and the detail use the same mapping (`frontend/src/fulfillment/orderRoute.js`),
+  so a hub name never means two different places. The detail's delivery leg rows use that
+  mapping too and read `from hub (zone) → customer`.
+
+### 6.3 Network (zones and hubs)
+
+- The view is map-first: the two creation panels share the first row and the map takes
+  a full-width row of its own, tall enough to compare a zone's extent with the coverage
+  of its hubs. Hierarchy cards sit below it.
+- **Zone extent** is a dashed circle of `maxDeliveryRadiusKm` centred on the zone's
+  major; a minor's or satellite's **coverage radius** is a solid filled circle. The zone
+  extent is the promise the zone makes, a hub's coverage is the reach it has, and dash
+  versus solid plus a lighter stroke carries that difference.
+- **Roles are encoded by shape and size, never colour alone**: the major is the largest
+  marker with an accent outline, a minor is a solid mid-size dot, a satellite is a small
+  dashed ring. Hovering names the hub with its role; the legend's Network group repeats
+  the mapping whenever the overlay is drawn.
+- **Create a hub by clicking the map.** "Pick on map" arms the picker; the click fills
+  the latitude/longitude fields (still editable). A dashed preview circle sized by the
+  role and coverage selected for placement shows what the hub will cover. Creating a hub
+  selects it for placement and prefills the zone when the organization has exactly one.
+- Zone creation still takes a name and an optional delivery extent; its extent circle
+  appears once the zone has its major.
+- The placement panel states the distance from the chosen zone's major and whether it is
+  inside or outside the zone extent. This is information, not validation: polygon
+  containment and refusal are slice N7.
+- The hierarchy cards list major, minor and satellite hubs with their coverage, the
+  zone's extent and estimated area, and a hub-count estimate at a 25 km coverage radius.
+  Unassigned (legacy) hubs are listed so an operator can place them.
+- Refusals are shown inline with the API's named code. Placement remains the only way a
+  hub enters the hierarchy; the view never guesses a role.

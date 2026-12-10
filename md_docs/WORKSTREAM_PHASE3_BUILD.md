@@ -1,10 +1,19 @@
 # Workstream Plan — Phase 3 (Fulfillment domain)
 
+> **Next phase (2026-12-06):** network zones, transport services and the order journey
+> are built and the remaining hub-to-hub/returns/analytics scope is planned in
+> `WORKSTREAM_PHASE3_5_NETWORK.md` (ADRs 0020–0022). Read that plan for anything after
+> the current Phase 3 build; this document remains the Phase 3 contract record.
+
 Supersedes nothing; Phase 2 (`WORKSTREAM_PHASE2_BUILD.md`) is closed. Read with
 `AGENT_RULES.md`; if they conflict, `AGENT_RULES.md` wins. Decisions come from **ADR 0011**
 (inventory ledger), **ADR 0012** (order aggregate, shipment legs), **ADR 0014** (pooled
 capacity, FEFO). `DATA_MODEL.md` owns the collections; this plan owns the batch order and
 the frozen contracts the lanes build against.
+
+**ADR 0019 overrides this plan where they differ.** Zones are organization-owned
+(`zones` + `hubZones` membership); a product's optional `defaultZoneId` is not a fixed
+zone enum; all movement/batch/allocation resources use `zoneId`, never `zoneName`.
 
 **Scope guard.** Phase 3 is catalogue → ledger → orders → allocation → legs. Returns (RMA),
 production/replenishment and straight-through policy are **Phase 3.5/4**; do not build them
@@ -23,7 +32,8 @@ now. Do not build production sites, seasonal factors or simulator scenarios.
 
 ```
 PRODUCT_UNITS      = ['each', 'kg', 'litre', 'case']
-STOCK_ZONES        = ['ambient', 'cold', 'hazardous']        (reuses HUB zone names)
+// ADR 0019: zones are organization-owned and named; there is no fixed zone enum.
+// `zoneId` refers to a `zones` document, and `hubZones` is its membership collection.
 MOVEMENT_TYPES     = receipt | reservation | reservation_release | allocation
                    | transfer_out | transfer_in | dispatch
                    | return_quarantine | return_restock | write_off
@@ -46,7 +56,7 @@ For a ledger key `(organizationId, mode, hubId, productId, batchId)`:
 onHand    = sum(quantity * direction) for physical types only
             { receipt, transfer_in, return_restock, dispatch, transfer_out, write_off }
 openHolds = max(0, reservation - reservation_release - allocation)
-committed = max(0, allocation - dispatch)
+committed = max(0, allocation - dispatch - reservation_release)
 quarantined = sum(return_quarantine)          (physical, but not promiseable)
 available = onHand - openHolds - committed - quarantined
 ```
@@ -70,20 +80,22 @@ Rules that must hold and be tested:
 ### 1.3 Resources
 
 ```
-Product      { id, sku, name, categoryId|null, unit, zoneName,
+Product      { id, sku, name, categoryId|null, unit, defaultZoneId|null,
                shelfLifeDays|null, shelfLifeBufferRatio, serialised, status, timestamps }
-Batch        { id, hubId, zoneName, productId, lotCode|null, serialCode|null,
-               quantity, expiryAt|null, receivedAt, status, timestamps }
-Movement     { id, mode, hubId, zoneName, productId, batchId, type, quantity,
+Zone         { id, name, capacityUnits|null, hubCount, timestamps }
+Batch        { id, hubId, zoneId, productId, lotCode|null, serialCode|null,
+               expiryAt|null, receivedAt, status, timestamps }   // quantity is derived
+Movement     { id, mode, hubId, zoneId, productId, batchId, type, quantity,
                refType|null, refId|null, reason|null, actorId|null,
                effectiveAt, occurredAt, createdAt }
-StockLevel   { hubId, zoneName, productId, batchId, onHand, reserved, available,
-               asOf, mode }
+StockLevel   { hubId, zoneId, productId, batchId, onHand, reserved, allocated,
+               available, asOf, mode }
 Order        { id, reference, destination{point,label}, requestedDeliveryFrom,
-               requestedDeliveryTo, status, mode, lines[], timestamps }
+               requestedDeliveryTo, status, mode, lines[], allocations[],
+               shipments[], timestamps }
 OrderLine    { id, productId, quantity, allocatedQuantity }
-Allocation   { id, orderId, orderLineId, hubId, zoneName, productId, batchId,
-               quantity, status, score, reason, timestamps }
+Allocation   { id, orderId, orderLineId, hubId, zoneId, productId, batchId,
+               quantity, status, score, reason, reservedUntil, timestamps }
 ```
 
 Every resource is organization-scoped and every query carries `organizationId`.
@@ -94,10 +106,17 @@ Every resource is organization-scoped and every query carries `organizationId`.
 | -------- | --------------------------- | ----------------------------------- |
 | GET/POST | `/products`                 | `shipment.read` / `inventory.write` |
 | GET      | `/products/:productId`      | `shipment.read`                     |
-| GET/POST | `/hubs/:hubId/batches`      | `shipment.read` / `inventory.write` |
+| GET      | `/hubs/:hubId/batches`      | `shipment.read`                     |
 | POST     | `/inventory/receipts`       | `inventory.write`                   |
 | POST     | `/inventory/write-offs`     | `inventory.write`                   |
+| POST     | `/inventory/rebuild-projections` | `inventory.write`              |
 | GET      | `/hubs/:hubId/stock`        | `shipment.read`                     |
+| GET/POST | `/orders`                   | `shipment.read` / `order.write`     |
+| GET      | `/orders/:orderId`          | `shipment.read`                     |
+| POST     | `/orders/:orderId/allocate` | `order.write`                       |
+| POST     | `/orders/:orderId/dispatch` | `order.write`                       |
+| POST     | `/orders/:orderId/cancel`   | `order.write`                       |
+| POST     | `/orders/reservations/release-expired` | `order.write`             |
 | POST     | `/orders`                   | `order.write`                       |
 | GET      | `/orders/:orderId`          | `shipment.read`                     |
 | POST     | `/orders/:orderId/allocate` | `order.write`                       |

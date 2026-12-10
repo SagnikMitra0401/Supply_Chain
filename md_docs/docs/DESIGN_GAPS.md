@@ -348,7 +348,7 @@ received time (only when lag exceeds one minute) and a location label;
 `receivedLabel` returns "Received time not recorded" when absent
 (`timeline.js:43-53`). Covered by `test/map/timeline.test.js`.
 
-## 25. `[B]` Analytics must keep mode, range, zone and pipeline in every response — verified, keep — P1
+## 25. `[B]` Analytics must keep mode, range, time zone and pipeline in every response — verified, keep — P1
 
 Already implemented and tested; listed so a refactor cannot quietly drop the
 metadata the design system depends on.

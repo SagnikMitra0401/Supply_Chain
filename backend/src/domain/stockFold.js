@@ -25,6 +25,7 @@ export function foldMovements(rows) {
   let releases = 0;
   let allocated = 0;
   let dispatched = 0;
+  let transferredOut = 0;
   let quarantined = 0;
 
   for (const row of rows ?? []) {
@@ -38,11 +39,16 @@ export function foldMovements(rows) {
     if (row.type === 'reservation_release') releases += quantity;
     if (row.type === 'allocation') allocated += quantity;
     if (row.type === 'dispatch') dispatched += quantity;
+    if (row.type === 'transfer_out') transferredOut += quantity;
     if (row.type === 'return_quarantine') quarantined += quantity;
   }
 
   const openHolds = Math.max(0, reservations - releases - allocated);
-  const committed = Math.max(0, allocated - dispatched);
+  // A reservation_release may release an allocated hold too (cancelling an
+  // order). It therefore settles both the open hold and the commitment. A
+  // transfer_out settles it as well: the goods leave the hub on another leg, and
+  // the receiving hub books them in with transfer_in (ADR 0022, slice N5).
+  const committed = Math.max(0, allocated - dispatched - transferredOut - releases);
   // A returned unit in quarantine is physically present but cannot be promised
   // until it passes inspection (ADR 0014), so it is held out of available.
   const available = onHand - openHolds - committed - quarantined;
@@ -54,10 +60,14 @@ export function foldByKey(rows) {
   const groups = new Map();
 
   for (const row of rows ?? []) {
+    // ADR 0019: movements reference storageAreaId. Keep storageAreaName only as a display
+    // fallback for pre-ADR rows; the organization must be part of the key so a
+    // projection can never merge two tenants.
     const key = [
+      String(row.organizationId ?? ''),
       row.mode ?? '',
       String(row.hubId),
-      row.zoneName ?? '',
+      String(row.storageAreaId ?? row.storageAreaName ?? ''),
       String(row.productId),
       String(row.batchId),
     ].join('\u0000');
@@ -67,7 +77,8 @@ export function foldByKey(rows) {
       group = {
         mode: row.mode ?? null,
         hubId: row.hubId,
-        zoneName: row.zoneName,
+        storageAreaId: row.storageAreaId ?? null,
+        storageAreaName: row.storageAreaName ?? null,
         productId: row.productId,
         batchId: row.batchId,
         rows: [],
@@ -81,14 +92,15 @@ export function foldByKey(rows) {
     .map((group) => ({
       mode: group.mode,
       hubId: group.hubId,
-      zoneName: group.zoneName,
+      storageAreaId: group.storageAreaId,
+      storageAreaName: group.storageAreaName,
       productId: group.productId,
       batchId: group.batchId,
       ...foldMovements(group.rows),
     }))
     .sort((left, right) => {
-      const zone = compareText(left.zoneName, right.zoneName);
-      if (zone !== 0) return zone;
+      const areaOrder = compareText(left.storageAreaId ?? left.storageAreaName, right.storageAreaId ?? right.storageAreaName);
+      if (areaOrder !== 0) return areaOrder;
       const product = compareText(left.productId, right.productId);
       if (product !== 0) return product;
       return compareText(left.batchId, right.batchId);

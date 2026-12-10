@@ -12,6 +12,7 @@ const ORG = '65f1a2b3c4d5e6f708192a3e';
 const HUB = '65f1a2b3c4d5e6f708192a3b';
 const PRODUCT = '65f1a2b3c4d5e6f708192a3c';
 const BATCH = '65f1a2b3c4d5e6f708192a3d';
+const ZONE = '65f1a2b3c4d5e6f708192a40';
 
 async function setup(label) {
   const { uri, name } = testDatabase(MONGODB_URI, label);
@@ -31,7 +32,7 @@ function base(type, quantity, extra = {}) {
     organizationId: ORG,
     mode: 'live',
     hubId: HUB,
-    zoneName: 'cold',
+    storageAreaId: ZONE,
     productId: PRODUCT,
     batchId: BATCH,
     type,
@@ -68,10 +69,10 @@ test('zone occupancy sums physical stock across batches', { skip: SKIP }, async 
     // A reservation must not change pooled occupancy: the goods are still there.
     await inventory.appendMovement({ movement: base('reservation', 5) });
 
-    const occupancy = await inventory.zoneOccupancy({
+    const occupancy = await inventory.storageAreaOccupancy({
       organizationId: ORG,
       hubId: HUB,
-      zoneName: 'cold',
+      storageAreaId: ZONE,
     });
 
     assert.equal(occupancy, 35);

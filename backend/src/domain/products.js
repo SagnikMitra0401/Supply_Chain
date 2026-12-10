@@ -1,10 +1,13 @@
 import { ValidationError, parseEnum, parseOptionalId, parseText } from './validation.js';
 
 export const PRODUCT_UNITS = Object.freeze(['each', 'kg', 'litre', 'case']);
-export const STOCK_ZONES = Object.freeze(['ambient', 'cold', 'hazardous']);
 export const PRODUCT_STATUSES = Object.freeze(['active', 'inactive']);
 export const DEFAULT_SHELF_LIFE_BUFFER = 0.2;
 
+// ADR 0019: a product no longer names a storage area from a fixed list. It may declare a
+// default storage area (resolved per organization at creation time); the area actually
+// used is still chosen per receipt, because a company may store the same product
+// in different areas.
 export function validateProductInput(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new ValidationError('Product payload must be an object.');
@@ -15,7 +18,7 @@ export function validateProductInput(input = {}) {
     name: parseText(input.name, 'name', { maxLength: 120 }),
     categoryId: parseOptionalId(input.categoryId, 'categoryId'),
     unit: parseEnum(input.unit, PRODUCT_UNITS, 'unit'),
-    zoneName: parseEnum(input.zoneName, STOCK_ZONES, 'zoneName'),
+    defaultZoneId: parseOptionalId(input.defaultZoneId, 'defaultZoneId'),
     shelfLifeDays: parseShelfLifeDays(input.shelfLifeDays),
     shelfLifeBufferRatio: parseBufferRatio(input.shelfLifeBufferRatio),
     serialised: parseBoolean(input.serialised, false),
@@ -25,6 +28,17 @@ export function validateProductInput(input = {}) {
 
 // SKU is the operator-facing identity, so it is normalized the same way a
 // shipment reference is: trim, collapse spaces, uppercase (ADR 0010 precedent).
+export function validateCategoryInput(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ValidationError('Category payload must be an object.');
+  }
+
+  return {
+    name: parseText(input.name, 'name', { maxLength: 80 }),
+    parentCategoryId: parseOptionalId(input.parentCategoryId, 'parentCategoryId'),
+  };
+}
+
 export function parseSku(value) {
   if (typeof value !== 'string') {
     throw new ValidationError('sku must be a string.');

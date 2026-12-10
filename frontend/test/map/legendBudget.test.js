@@ -5,6 +5,7 @@ import {
   LEGEND_GROUPS,
   LEGEND_LABEL_MAX_CHARS,
   LEGEND_TEXT_BUDGET_PX,
+  NETWORK_LEGEND_ITEMS,
   estimatedLabelWidth,
   legendLabels,
 } from '../../src/map/markers.js';
@@ -19,7 +20,9 @@ describe('legend label budget', () => {
     const labels = legendLabels();
 
     expect(labels).toHaveLength(
-      LEGEND_GROUPS.reduce((n, g) => n + g.items.length, 0) + LEGEND_CONTEXT_ITEMS.length,
+      LEGEND_GROUPS.reduce((n, g) => n + g.items.length, 0) +
+        LEGEND_CONTEXT_ITEMS.length +
+        NETWORK_LEGEND_ITEMS.length,
     );
     expect(labels).toContain('Unknown (not plotted)');
     expect(labels).toContain('Aging (15 min – 2 h)');

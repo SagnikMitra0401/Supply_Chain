@@ -41,6 +41,13 @@ version bump (ADR 0011, ADR 0012). Namespaced event types:
 - `inventory.received`, `inventory.reserved`, `inventory.reservation_released`, `inventory.dispatched`, `inventory.transferred`, `inventory.written_off`, `inventory.adjusted`
 - `batch.expired`, `batch.at_risk`
 - `transfer.dispatched`, `transfer.received`
+
+Order progress adds **no** event type: the journey is derived from allocations and legs
+(ADR 0022), so there is no `order.stage_changed` to keep consistent. Hub-to-hub execution
+(workstream N5) publishes `shipment.created` for every leg it creates,
+`shipment.status_changed` when a transfer is received, and `inventory.dispatched` /
+`inventory.transferred` for the fulfillment side; the receive action needs no bespoke
+event type.
 - `return.requested`, `return.approved`, `return.received`, `return.inspected`, `return.closed`, `return.denied`
 - `replenishment.proposed`, `replenishment.approved`, `replenishment.rejected`
 - `production.rate_changed`, `production.disruption_started`, `production.disruption_recovered`

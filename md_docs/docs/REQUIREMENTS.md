@@ -54,6 +54,44 @@ IDs are stable references for issues and tests.
 - FR-FUL-23: Replenishment proposals use a straight-through policy: within-threshold requests are automated and sampled for later review; others require approval with a recommendation drawn from similar past cases (ADR 0015).
 - FR-FUL-24: The replenishment engine reads a single clock that supports an acceleration factor; real time is factor 1 (ADR 0013).
 
+### Network zones and the hub hierarchy (ADR 0020)
+
+- FR-NET-01: A geographic zone is organization-owned and named; it has an optional delivery extent (`maxDeliveryRadiusKm`) and never carries storage capacity.
+- FR-NET-02: Every zone has exactly one major hub; a second major promotion in the same zone is refused with a named error.
+- FR-NET-03: A zone cannot receive minor hubs until it has a major hub.
+- FR-NET-04: A minor hub belongs to exactly one zone; a hub can belong to at most one zone.
+- FR-NET-05: A satellite hub has no zone of its own and reports to exactly one major hub; a satellite cannot parent another hub.
+- FR-NET-06: A zone's only major cannot be moved or demoted while the zone still has minor or satellite hubs.
+- FR-NET-07: Allocation does not let a minor or satellite serve a destination outside its configured coverage radius; a major remains eligible across zones.
+- FR-NET-08: The network read returns each zone's major, minors, satellites and every unassigned hub, plus an estimated area from the extent.
+- FR-NET-09: The application never creates hubs automatically; the coverage/hub-count estimate is advisory.
+
+### Transport services (ADR 0021)
+
+- FR-TSP-01: An organization can define transport services with a code unique per organization, mode, service level, transit hours, optional per-leg capacity and active flag.
+- FR-TSP-02: An order carries a service level (`standard | express | scheduled`) and may pin one active service; a mismatched service level is rejected.
+- FR-TSP-03: Dispatch copies the service level and pinned service onto every leg.
+- FR-TSP-04: A leg's promised time is the customer's requested window when present, otherwise dispatch plus the service's transit hours, otherwise none; the journey states which basis was used.
+- FR-TSP-05: A service's capacity is enforced (workstream N4): a hop larger than `capacityUnits` leaves as `ceil(quantity / capacity)` legs whose quantities sum to the hop, the ledger records one movement per part, and the hop (and its next hop) waits for every part.
+- FR-TSP-06: A transport leg is documented as `part i/n` with its own quantity and its own reference, so an operator can tell a split vehicle from a second hop.
+- FR-JRN-10: A hop is received only when every part has arrived; a partial hop keeps the plan row `created` and releases nothing.
+- FR-JRN-11: An order is labelled by its journey stage; the stored status (`fulfilled` = every line has left its hub) is shown only as a note and never as the order's state, so no order reads "fulfilled" while it sits at a hub.
+- FR-JRN-12: A transfer leg cannot be completed or cancelled through the shipment status route — receipt is the only completion, and cancellation after departure is refused — so a journey can never reach `at_hub` without the stock being booked in.
+
+### Order journey and progress (ADR 0022)
+
+- FR-JRN-01: Order progress is derived from allocations and legs and is never a stored counter.
+- FR-JRN-02: Stages are `placed → allocated → dispatched → in_transit → at_hub → delivered`, plus `cancelled`; `at_hub` appears only when a transfer leg exists.
+- FR-JRN-03: A dispatched order is not shown as delivered; `delivered` requires every delivery leg to be delivered.
+- FR-JRN-04: The journey lists each leg with kind, status, origin hub, destination hub or customer, promised time and delivered time.
+- FR-JRN-05: The journey names the source hubs with their roles and the destination zone with its major.
+- FR-JRN-06: The order list exposes a stage and percent summary computed by the same derivation.
+- FR-JRN-07: A transfer leg is backed by `transfer_out` at the origin and `transfer_in` at the receiving hub; the follow-on customer leg is created by the receipt and never before it, and a second receipt is refused (workstream N5).
+- FR-JRN-08: A hub receives a transfer only into a storage area attached to it; planning refuses a route that would require inventing one, and the plan records every hop before any leg exists.
+- FR-JRN-13: A hub-to-hub transfer can be received from the Shipments detail panel as well as from the order journey; both call the same receive gate, and the panel reports whether the hop is complete or parts are still in transit.
+- FR-JRN-14: The order queue and the order detail name each hub with its geographic network zone through one shared mapping, so staff read a cross-zone order the same way in bulk and in a single order; a storage zone never supplies that name, and a leg without a destination hub reads `→ customer`. The queue line reads the open leg, so it states where the order is now, not only where it started; when the network read fails the queue still names the hubs and says the zones are missing.
+- FR-JRN-09: Each leg carries its plan position (`hopIndex`/`hopCount`) and the zone name of the hubs it touches, so a cross-zone hand-off is documented on the order itself; `eta` falls back to the open transfer leg's promise (`basis: 'transfer'`) instead of reporting no ETA while a leg has one.
+
 ### Requests and decisions (straight-through processing)
 - FR-STP-01: The system classifies each request type against an organization policy that defines eligibility, thresholds and sampling.
 - FR-STP-02: A request that satisfies its policy is auto-approved end to end and logged; one that does not is routed to an available user.
@@ -101,6 +139,7 @@ IDs are stable references for issues and tests.
 - FR-AN-07: Expensive aggregates may be precomputed, with freshness metadata.
 - FR-AN-08: Every chart identifies its date range, timezone and data mode.
 - FR-AN-09: Fulfillment analytics show order fill rate, split-order rate, stockout rate, hub-zone utilisation and write-off rate.
+- FR-AN-10: The dashboard shows hub-to-hub transfer volume per hub pair and the network coverage gaps (hubs without a zone, zones without a major), counted from transfer legs only and scoped to the active organization.
 - FR-AN-10: Wastage (write-off) is reported by product, hub and region as a first-class supply/demand signal.
 
 ### Integrations

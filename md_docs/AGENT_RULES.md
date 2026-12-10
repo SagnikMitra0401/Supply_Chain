@@ -98,7 +98,7 @@ Inspect the existing repository before proposing file changes. Do not assume a f
 - Store event occurrence time separately from ingestion/processing time.
 - **Never store stock as an editable counter. Derive it from the movement ledger; a projection must be rebuildable (ADR 0011).**
 - **Reserve stock atomically. Reject a movement that would make available quantity negative; never clamp silently.**
-- **Enforce pooled capacity per hub zone, and partial-fill rather than overfill (ADR 0014).**
+- **Enforce pooled capacity per storage area, and partial-fill rather than overfill (ADR 0014).**
 - **Dispatch perishable stock by FEFO; a batch past expiry is not sellable.**
 - Preserve original source payload only when necessary, with redaction and retention controls.
 - Validate state transitions; do not let arbitrary client requests set any status.

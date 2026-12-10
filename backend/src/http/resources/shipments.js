@@ -40,6 +40,12 @@ export function toShipmentResource(shipment) {
     orderId: shipment.orderId ? String(shipment.orderId) : null,
     fromHubId: shipment.fromHubId ? String(shipment.fromHubId) : null,
     toHubId: shipment.toHubId ? String(shipment.toHubId) : null,
+    // Workstream N4: a hop larger than the service's capacity leaves as parts,
+    // and each part is a shipment of its own.
+    legPlanId: toIdOrNull(shipment.legPlanId),
+    partIndex: shipment.partIndex ?? null,
+    partCount: shipment.partCount ?? null,
+    quantity: shipment.quantity ?? null,
     status: shipment.status,
     carrierId: shipment.carrierId ? String(shipment.carrierId) : null,
     origin: toPlace(shipment.origin),
@@ -51,7 +57,15 @@ export function toShipmentResource(shipment) {
           observedAt: isoOrNull(shipment.locationObservedAt),
         }
       : null,
-    allowedNextStatuses: allowedNextStatuses(shipment.status),
+    // A transfer is completed by receiving it at the hub, never by a status
+    // change: the receive gate is what books the stock in. It also cannot be
+    // cancelled once it has left, so the workspace never offers a dead action.
+    allowedNextStatuses:
+      shipmentKind(shipment) === 'transfer'
+        ? allowedNextStatuses(shipment.status).filter(
+            (status) => status !== 'delivered' && status !== 'cancelled',
+          )
+        : allowedNextStatuses(shipment.status),
     // Route geometry is optional; the map draws it only when it is a real
     // LineString. A null value must stay null rather than be replaced by a
     // straight origin-destination line the carrier never planned.

@@ -176,6 +176,71 @@ export async function listCarriers() {
   return request('/api/v1/carriers');
 }
 
+// ADR 0019: storage areas are organization-owned. `capacityUnits: null` means
+// uncapped, so it is preserved rather than defaulted to a number.
+export function normalizeStorageArea(storageArea) {
+  if (!storageArea) return null;
+
+  return {
+    ...storageArea,
+    capacityUnits: Number.isInteger(storageArea.capacityUnits)
+      ? storageArea.capacityUnits
+      : null,
+    uncapped: !Number.isInteger(storageArea.capacityUnits),
+    hubs: Array.isArray(storageArea.hubs) ? storageArea.hubs : [],
+  };
+}
+
+export async function listStorageAreas() {
+  const result = await request('/api/v1/storage-areas');
+  if (!result.ok || !Array.isArray(result.body?.storageAreas)) return result;
+
+  return { ...result, body: { ...result.body, storageAreas: result.body.storageAreas.map(normalizeStorageArea) } };
+}
+
+export async function createStorageArea(input) {
+  const result = await request('/api/v1/storage-areas', { method: 'POST', body: input });
+  if (!result.ok) return result;
+
+  return { ...result, body: normalizeStorageArea(result.body) };
+}
+
+export async function updateStorageArea(storageAreaId, patch) {
+  const result = await request(`/api/v1/storage-areas/${encodeURIComponent(storageAreaId)}`, {
+    method: 'PATCH',
+    body: patch,
+  });
+  if (!result.ok) return result;
+
+  return { ...result, body: normalizeStorageArea(result.body) };
+}
+
+export async function addHubToStorageArea(storageAreaId, hubId) {
+  const result = await request(`/api/v1/storage-areas/${encodeURIComponent(storageAreaId)}/hubs`, {
+    method: 'POST',
+    body: { hubId },
+  });
+  if (!result.ok) return result;
+
+  return { ...result, body: normalizeStorageArea(result.body) };
+}
+
+export async function removeHubFromStorageArea(storageAreaId, hubId) {
+  return request(`/api/v1/storage-areas/${encodeURIComponent(storageAreaId)}/hubs/${encodeURIComponent(hubId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function listHubStorageAreas(hubId) {
+  const result = await request(`/api/v1/hubs/${encodeURIComponent(hubId)}/storage-areas`);
+  if (!result.ok || !Array.isArray(result.body?.storageAreas)) return result;
+
+  return {
+    ...result,
+    body: { ...result.body, storageAreas: result.body.storageAreas.map(normalizeStorageArea) },
+  };
+}
+
 // Hubs are context, not status: they carry a GeoJSON point or nothing at all.
 // A hub without a usable point is dropped from the map rather than placed at a
 // fabricated coordinate (FR-SH-08 applies the same rule to shipments).
@@ -221,6 +286,11 @@ export async function getAnalyticsOverview(query) {
 
 export async function getAnalyticsThroughput(query) {
   return request(`/api/v1/analytics/throughput${query ? `?${query}` : ''}`);
+}
+
+// N7: hub-to-hub volume and coverage gaps, scoped like the other charts.
+export async function getAnalyticsNetwork(query) {
+  return request(`/api/v1/analytics/network${query ? `?${query}` : ''}`);
 }
 
 export async function listShipmentAudit(shipmentId) {
@@ -291,4 +361,132 @@ export async function resolveShipmentException(shipmentId, note) {
   if (!result.ok) return result;
 
   return { ...result, body: normalizeShipment(result.body) };
+}
+
+// Phase 3 fulfillment reads and writes. Stock values are always server-derived
+// from the ledger; the client never sends an on-hand number.
+export async function listProducts() {
+  return request('/api/v1/products');
+}
+
+export async function createProduct(input) {
+  return request('/api/v1/products', { method: 'POST', body: input });
+}
+
+export async function listProductCategories() {
+  return request('/api/v1/product-categories');
+}
+
+export async function getHubStock(hubId, query = '') {
+  return request(
+    `/api/v1/hubs/${encodeURIComponent(hubId)}/stock${query ? `?${query}` : ''}`,
+  );
+}
+
+export async function listHubBatches(hubId, query = '') {
+  return request(
+    `/api/v1/hubs/${encodeURIComponent(hubId)}/batches${query ? `?${query}` : ''}`,
+  );
+}
+
+export async function receiveStock(input) {
+  return request('/api/v1/inventory/receipts', { method: 'POST', body: input });
+}
+
+export async function writeOffStock(input) {
+  return request('/api/v1/inventory/write-offs', { method: 'POST', body: input });
+}
+
+// Order legs are shipments, so their places cross the same GeoJSON → pair
+// boundary as every other shipment before the map sees them.
+function normalizeOrder(order) {
+  if (!order) return order;
+  return {
+    ...order,
+    shipments: (order.shipments ?? []).map((leg) => ({
+      ...leg,
+      origin: toPlace(leg.origin),
+      destination: toPlace(leg.destination),
+      currentLocation: leg.currentLocation
+        ? { ...leg.currentLocation, point: toCoordinatePair(leg.currentLocation.point) }
+        : null,
+    })),
+  };
+}
+
+async function orderRequest(path, options) {
+  const result = await request(path, options);
+  if (!result.ok) return result;
+  return { ...result, body: normalizeOrder(result.body) };
+}
+
+export async function listOrders() {
+  const result = await request('/api/v1/orders');
+  if (!result.ok || !Array.isArray(result.body?.orders)) return result;
+  return { ...result, body: { ...result.body, orders: result.body.orders.map(normalizeOrder) } };
+}
+
+export async function createOrder(input) {
+  return orderRequest('/api/v1/orders', { method: 'POST', body: input });
+}
+
+export async function allocateOrder(orderId) {
+  return orderRequest(`/api/v1/orders/${encodeURIComponent(orderId)}/allocate`, { method: 'POST' });
+}
+
+export async function dispatchOrder(orderId) {
+  return orderRequest(`/api/v1/orders/${encodeURIComponent(orderId)}/dispatch`, { method: 'POST' });
+}
+
+export async function cancelOrder(orderId) {
+  return orderRequest(`/api/v1/orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST' });
+}
+
+// ADR 0022 / N5: the receive gate. Booking a transfer in releases the next
+// planned leg (another transfer or the customer delivery).
+export async function receiveTransfer(shipmentId) {
+  return request(`/api/v1/shipments/${encodeURIComponent(shipmentId)}/receive`, {
+    method: 'POST',
+  });
+}
+
+// ADR 0020: the geographic hub network is separate from storage areas.
+export async function listNetwork() {
+  return request('/api/v1/network');
+}
+
+export async function createNetworkZone(input) {
+  return request('/api/v1/network-zones', { method: 'POST', body: input });
+}
+
+export async function updateNetworkZone(networkZoneId, patch) {
+  return request(`/api/v1/network-zones/${encodeURIComponent(networkZoneId)}`, {
+    method: 'PATCH',
+    body: patch,
+  });
+}
+
+export async function assignHubNetwork(hubId, input) {
+  return request(`/api/v1/hubs/${encodeURIComponent(hubId)}/network`, {
+    method: 'PATCH',
+    body: input,
+  });
+}
+
+export async function createHub(input) {
+  return request('/api/v1/hubs', { method: 'POST', body: input });
+}
+
+// ADR 0021: transport services available for an order.
+export async function listTransportServices() {
+  return request('/api/v1/transport-services');
+}
+
+export async function createTransportService(input) {
+  return request('/api/v1/transport-services', { method: 'POST', body: input });
+}
+
+// ADR 0022: derived journey for one order.
+export async function getOrderJourney(orderId) {
+  return request(`/api/v1/orders/${encodeURIComponent(orderId)}/journey`);
 }

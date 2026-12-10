@@ -1,12 +1,5 @@
-import { ZONE_NAMES } from './hubZones.js';
+import { ValidationError, parseEnum, parseOptionalId, parseRequiredId } from './validation.js';
 import { MODES } from './shipments.js';
-import {
-  ValidationError,
-  parseEnum,
-  parseOptionalId,
-  parseOptionalText,
-  parseRequiredId,
-} from './validation.js';
 
 // ADR 0011: the movement vocabulary is the whole ledger. A new stock change is a
 // new movement type, never an editable counter.
@@ -23,9 +16,8 @@ export const MOVEMENT_TYPES = Object.freeze([
   'write_off',
 ]);
 
-// The direction is the sign the type contributes to availability. It is not the
-// sign used by every fold term: `reserved` follows the frozen formula in
-// WORKSTREAM_PHASE3_BUILD.md §1.2, not this table.
+// The sign a type contributes to availability. `reserved` follows the fold in
+// stockFold.js, not this table; see that file for why an allocation is neutral.
 export const MOVEMENT_DIRECTION = Object.freeze({
   receipt: 1,
   transfer_in: 1,
@@ -54,6 +46,8 @@ export function directionFor(type) {
   return MOVEMENT_DIRECTION[type] ?? null;
 }
 
+// ADR 0019: a movement references a storageAreaId, never a storage area name, so an area can be
+// renamed without rewriting the ledger.
 export function validateMovementInput(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new ValidationError('Movement payload must be an object.');
@@ -66,7 +60,7 @@ export function validateMovementInput(input = {}) {
     organizationId: parseRequiredId(input.organizationId, 'organizationId'),
     mode: parseEnum(input.mode, MODES, 'mode'),
     hubId: parseRequiredId(input.hubId, 'hubId'),
-    zoneName: parseZoneName(input.zoneName),
+    storageAreaId: parseRequiredId(input.storageAreaId, 'storageAreaId'),
     productId: parseRequiredId(input.productId, 'productId'),
     batchId: parseRequiredId(input.batchId, 'batchId'),
     type,
@@ -89,8 +83,8 @@ export function validateReceiptInput(input = {}) {
   return {
     mode: parseMode(input.mode),
     hubId: parseRequiredId(input.hubId, 'hubId'),
+    storageAreaId: parseRequiredId(input.storageAreaId, 'storageAreaId'),
     productId: parseRequiredId(input.productId, 'productId'),
-    zoneName: parseZoneName(input.zoneName),
     quantity: parseQuantity(input.quantity, 'quantity'),
     lotCode: parseOptionalText(input.lotCode, 'lotCode', { maxLength: 100 }),
     serialCode: parseOptionalText(input.serialCode, 'serialCode', { maxLength: 100 }),
@@ -123,11 +117,14 @@ function parseQuantity(value, field) {
   return value;
 }
 
-function parseZoneName(value) {
-  if (typeof value !== 'string') {
-    throw new ValidationError(`zoneName must be one of ${ZONE_NAMES.join(', ')}.`);
+function parseOptionalText(value, field, { maxLength = 200 } = {}) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') throw new ValidationError(`${field} must be a string.`);
+  const trimmed = value.trim();
+  if (trimmed.length > maxLength) {
+    throw new ValidationError(`${field} must be at most ${maxLength} characters.`);
   }
-  return parseEnum(value.trim().toLowerCase(), ZONE_NAMES, 'zoneName');
+  return trimmed.length === 0 ? null : trimmed;
 }
 
 function toDate(value, field) {

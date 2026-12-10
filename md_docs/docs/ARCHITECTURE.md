@@ -70,7 +70,7 @@ For a free-tier demonstration where a separate Render background worker is unava
 
 ### Persistence
 - MongoDB Atlas: organizations, users, shipments, tracking events, outbox, carriers, hubs, audit records, scenario metadata and aggregate snapshots.
-- **Fulfillment (Phase 3+): product catalogue, stock batches, the inventory movement ledger, orders, allocations, returns, production sites, seasonal factors and reorder policies (`DATA_MODEL.md`).**
+- **Fulfillment (Phase 3+): product catalogue, stock batches, the inventory movement ledger, orders, allocations, network zones and hub hierarchy, transport services, the derived order journey, returns, production sites, seasonal factors and reorder policies (`DATA_MODEL.md`).**
 - Redis: BullMQ queue state, short-lived cache, rate-limit counters and Socket.IO adapter if/when multiple backend instances are deployed.
 - Redis is not the authoritative event store.
 - Do not add PostgreSQL in the MVP. Revisit only for a concrete relational workload.
@@ -100,13 +100,22 @@ If MongoDB transaction support is unavailable in a chosen environment, do not si
 ## 3a. Fulfillment flow (Phase 3+)
 
 1. A customer order is placed with a destination and one or more product lines.
-2. The allocation step ranks candidate hubs by distance, available stock, pooled zone capacity and batch freshness, and records the reason for each choice (`allocation.score`, `allocation.reason`).
+2. The allocation step ranks candidate hubs by distance, available stock, pooled storage-area capacity and batch freshness, and records the reason for each choice (`allocation.score`, `allocation.reason`).
 3. When no single hub can serve a line, the order splits across hubs; each split becomes an allocation with its own reservation.
 4. Reservations are committed atomically against the ledger; a movement that would oversell is rejected.
 5. Each transfer (hub → hub) and delivery (hub → consumer) is a shipment leg; legs publish through the same event pipeline and appear on the map.
-6. Dispatch chooses batches by FEFO for perishable products.
+6. Dispatch chooses batches by FEFO for perishable products, stamps the order's service
+   level and pinned transport service on each leg, and sets the promised time (ADR 0021).
 7. Stock is never a counter: on-hand, reserved and available are folded from `inventoryMovements`, and a reconciliation job can rebuild them (ADR 0011).
 8. Returns enter quarantine and only re-enter available stock after inspection and disposition (ADR 0014).
+9. Geographic zones own the hub hierarchy (ADR 0020): one major per zone, minors inside
+   their coverage, satellites reporting to one major. Allocation refuses a minor/satellite
+   outside its coverage; only a major serves cross-zone demand. The physical hub-to-hub
+   legs for that demand are planned at dispatch (`orderLegPlans`) and executed with
+   `transfer_out`/`transfer_in` behind an idempotent receive gate (workstream N5).
+10. Order progress is a read model over allocations and legs (ADR 0022): the API derives
+    stages (`placed → allocated → dispatched → in_transit → at_hub → delivered`) and the
+    UI shows them; no stage counter exists to drift from the records.
 
 ## 4. Consistency model
 

@@ -93,6 +93,9 @@ export default function Header({
   exceptionCount,
   mode,
   pushState = 'poll',
+  activeView = 'shipments',
+  storageAreaCount = 0,
+  onSelectView,
   canCreate,
   switching,
   switchError,
@@ -247,6 +250,49 @@ export default function Header({
         <span className="exceptions__count">{exceptionCount}</span>
         <span className="exceptions__label">exceptions</span>
       </button>
+
+      <div className="viewswitch" role="group" aria-label="Workspace view">
+        <button
+          type="button"
+          className="viewswitch__tab"
+          aria-pressed={activeView === 'shipments'}
+          onClick={() => onSelectView('shipments')}
+        >
+          Shipments
+        </button>
+        <button
+          type="button"
+          className="viewswitch__tab"
+          aria-pressed={activeView === 'storageAreas'}
+          onClick={() => onSelectView('storageAreas')}
+        >
+          Storage areas{storageAreaCount > 0 ? ` ${storageAreaCount}` : ''}
+        </button>
+        <button
+          type="button"
+          className="viewswitch__tab"
+          aria-pressed={activeView === 'inventory'}
+          onClick={() => onSelectView('inventory')}
+        >
+          Inventory
+        </button>
+        <button
+          type="button"
+          className="viewswitch__tab"
+          aria-pressed={activeView === 'orders'}
+          onClick={() => onSelectView('orders')}
+        >
+          Orders
+        </button>
+        <button
+          type="button"
+          className="viewswitch__tab"
+          aria-pressed={activeView === 'network'}
+          onClick={() => onSelectView('network')}
+        >
+          Network
+        </button>
+      </div>
 
       {canCreate ? (
         <button type="button" className="btn btn--primary" onClick={onCreate}>

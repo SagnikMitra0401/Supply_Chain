@@ -9,6 +9,7 @@ import { TILE_PROVIDERS, selectedTileProvider } from './tileProvider.js';
 import { bboxFromBounds } from './filterQuery.js';
 import {
   LEGEND_GROUPS,
+  NETWORK_LEGEND_ITEMS,
   fitViewForPoints,
   freshnessLabel,
   freshnessState,
@@ -44,6 +45,13 @@ export default function MapView({
   pickMode,
   onMapPick,
   onViewportChange,
+  drawRoutes = false,
+  // ADR 0020 network overlay: zone extents, hub coverage and role markers.
+  // `networkZones` is [{ id, name, maxDeliveryRadiusKm, major: { point } }] and
+  // hubs may carry `role` and `coverageRadiusKm`.
+  networkZones = [],
+  networkDraft = null,
+  pickLabel = null,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -244,16 +252,29 @@ export default function MapView({
       const layer = L.layerGroup().addTo(map);
       markerLayerRef.current = layer;
 
+      // The network is geography, so it is drawn under the shipments: a zone's
+      // extent circle and each non-major hub's coverage radius, then the hubs
+      // themselves with a role-specific glyph (never colour alone).
+      if (hubsVisible) {
+        for (const zone of networkZones) addZoneExtent(layer, zone);
+        for (const hub of hubs) addHubCoverage(layer, hub);
+        if (networkDraft) addNetworkDraft(layer, networkDraft);
+      }
+
       for (const hub of hubsVisible ? hubs : []) {
+        const role = hub.role ?? null;
         const marker = L.marker([hub.point[1], hub.point[0]], {
-          icon: divIcon('<span class="hub"></span>'),
+          icon: divIcon(`<span class="hub${role ? ` hub--${role}` : ''}"></span>`),
           keyboard: false,
         });
-        marker.bindTooltip(`${hub.name} · Hub`, {
-          direction: 'top',
-          offset: [0, -8],
-          className: 'map__tip',
-        });
+        marker.bindTooltip(
+          `${hub.name} · ${role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Hub'}`,
+          {
+            direction: 'top',
+            offset: [0, -8],
+            className: 'map__tip',
+          },
+        );
         marker.addTo(layer);
       }
 
@@ -294,6 +315,15 @@ export default function MapView({
         addSelectedRoute(layer, selected);
       }
 
+      // The orders map shows each leg's hub → destination line as indicative
+      // geometry: a planned route only exists when a carrier supplies one.
+      if (drawRoutes) {
+        for (const shipment of shipments) {
+          if (shipment.id === selectedId) continue;
+          addIndicativeRoute(layer, shipment);
+        }
+      }
+
       if (draft?.origin && draft?.destination) {
         addDraftLine(layer, draft.origin.point, draft.destination.point);
       }
@@ -312,7 +342,18 @@ export default function MapView({
 
     drawRef.current = draw;
     draw();
-  }, [shipments, hubs, selectedId, draft, onSelect, handleClusterClick, hubsVisible]);
+  }, [
+    shipments,
+    hubs,
+    selectedId,
+    draft,
+    onSelect,
+    handleClusterClick,
+    hubsVisible,
+    drawRoutes,
+    networkZones,
+    networkDraft,
+  ]);
 
   // Focus a newly selected shipment only when the selection itself changes.
   // Depending on the shipment rows here re-centred the map after every viewport
@@ -403,7 +444,8 @@ export default function MapView({
 
       {pickMode ? (
         <p className="map__pick-hint" role="status">
-          Click the map to set the {draft?.step === 'destination' ? 'destination' : 'origin'}.
+          Click the map to set the{' '}
+          {pickLabel ?? (draft?.step === 'destination' ? 'destination' : 'origin')}.
         </p>
       ) : null}
 
@@ -442,6 +484,31 @@ export default function MapView({
             </ul>
           </div>
         ))}
+        {networkZones.length > 0 || networkDraft ? (
+          <div className="map__legend-group">
+            <p className="map__legend-group-title">Network</p>
+            <ul className="map__legend-items">
+              {NETWORK_LEGEND_ITEMS.map((item) => (
+                <li key={item.key}>
+                  <span className={networkSampleClass(item)} aria-hidden="true" />
+                  <span>{item.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {drawRoutes ? (
+          <div className="map__legend-group">
+            <p className="map__legend-group-title">Routes</p>
+            <ul className="map__legend-items">
+              <li>
+                <span className="route-sample" aria-hidden="true" />
+                <span>Leg (indicative)</span>
+              </li>
+            </ul>
+          </div>
+        ) : null}
+
         <div className="map__legend-group">
           <p className="map__legend-group-title">Context</p>
           <ul className="map__legend-items">
@@ -677,7 +744,33 @@ function addSelectedRoute(layer, shipment) {
   }).addTo(layer);
 }
 
+function addIndicativeRoute(layer, shipment) {
+  const origin = shipment.origin?.point;
+  const destination = shipment.destination?.point;
+  if (!origin || !destination || typeof L.polyline !== 'function') return;
+
+  L.polyline(
+    [
+      [origin[1], origin[0]],
+      [destination[1], destination[0]],
+    ],
+    {
+      className: 'map-route map-route--indicative',
+      weight: 1.6,
+      opacity: 0.9,
+      dashArray: '2 7',
+      interactive: false,
+    },
+  )
+    .bindTooltip(`${shipment.reference} · ${shipment.kind ?? 'delivery'} leg`, {
+      sticky: true,
+      className: 'map__tip',
+    })
+    .addTo(layer);
+}
+
 function addDraftLine(layer, origin, destination) {
+
   if (typeof L.polyline !== 'function') return;
 
   L.polyline(
@@ -693,6 +786,77 @@ function addDraftLine(layer, origin, destination) {
       interactive: false,
     },
   ).addTo(layer);
+}
+
+function networkSampleClass(item) {
+  if (item.sample === 'coverage' || item.sample === 'extent') {
+    return `zone-sample zone-sample--${item.sample}`;
+  }
+  return `hub-sample hub-sample--${item.sample}`;
+}
+
+function addZoneExtent(layer, zone) {
+  if (typeof L.circle !== 'function') return;
+  const point = zone?.major?.point;
+  if (!point || !Number.isFinite(zone?.maxDeliveryRadiusKm)) return;
+
+  L.circle([point[1], point[0]], {
+    radius: zone.maxDeliveryRadiusKm * 1000,
+    className: 'map-zone',
+    weight: 1.2,
+    dashArray: '5 7',
+    fillOpacity: 0.05,
+    interactive: false,
+  })
+    .bindTooltip(`${zone.name} · ${zone.maxDeliveryRadiusKm} km extent`, {
+      sticky: true,
+      className: 'map__tip',
+    })
+    .addTo(layer);
+}
+
+function addHubCoverage(layer, hub) {
+  if (typeof L.circle !== 'function') return;
+  if (!hub?.point || !Number.isFinite(hub?.coverageRadiusKm)) return;
+  if ((hub.role ?? null) === 'major') return;
+
+  // Solid, unlike the dashed zone extent: a minor's reach is a fact, the zone
+  // extent is the promise the zone as a whole makes.
+  L.circle([hub.point[1], hub.point[0]], {
+    radius: hub.coverageRadiusKm * 1000,
+    className: 'map-zone map-zone--coverage',
+    weight: 1,
+    fillOpacity: 0.04,
+    interactive: false,
+  }).addTo(layer);
+}
+
+function addNetworkDraft(layer, preview) {
+  if (!preview?.point) return;
+
+  if (typeof L.circle === 'function' && Number.isFinite(preview.coverageRadiusKm)) {
+    L.circle([preview.point[1], preview.point[0]], {
+      radius: preview.coverageRadiusKm * 1000,
+      className: 'map-zone map-zone--coverage map-zone--draft',
+      weight: 1.4,
+      dashArray: '3 4',
+      fillOpacity: 0.06,
+      interactive: false,
+    }).addTo(layer);
+  }
+
+  const marker = L.circleMarker([preview.point[1], preview.point[0]], {
+    radius: 8,
+    weight: 2,
+    dashArray: '3 3',
+    fillOpacity: 0.18,
+    className: DRAFT_CLASS,
+  });
+  marker.bindTooltip(preview.label ?? 'New hub position', {
+    direction: 'top',
+    className: 'map__tip',
+  });
+  marker.addTo(layer);
 }
 
 function addDraftPoint(layer, point, tooltip) {

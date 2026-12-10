@@ -136,6 +136,49 @@ is demonstrated; an authorized client receives an event without polling.
 Exit: an order needing two hubs is split, reserved atomically, moved on the map, delivered,
 and every stock figure reconstructs from the ledger; `available` never goes negative under concurrent load.
 
+**Status 2026-12-08:** split, reservation, map movement, stock reconstruction,
+hub-to-hub transfer execution (workstream N5) and per-service capacity splitting (N4) are
+done. The exit is **not yet met**: returns and fulfilment analytics remain. See
+Phase 3.5/3.6 and `WORKSTREAM_PHASE3_5_NETWORK.md`.
+
+## Phase 3.5 — Network zones, transport services and journey (ADRs 0020, 0021, 0022)
+
+- Geographic zones with exactly one major hub and minor hubs covering the extent.
+- Satellite hubs for regions too small to form a zone; satellites report to a major only.
+- Network-aware allocation: minors/satellites serve only inside their coverage; majors
+  carry cross-zone demand.
+- Organization-owned transport services with mode, service level, transit hours and
+  optional per-leg capacity; orders carry a service level and may pin a service.
+- A derived order journey: stages, percent, per-leg evidence, source hubs and destination
+  zone, with an ETA whose basis is stated.
+
+Exit (met 2026-12-06): an operator creates a zone, promotes its major, adds minors and a
+satellite, creates a transport service, places an order with it, dispatches, and reads
+the journey with real stage and legs. Capacity is enforced since N4 (2026-12-08): a hop
+larger than the service's per-leg capacity leaves as parts. Proof: `network-api.test.js`,
+`journey.test.js`, `legSplit.test.js`, `capacity-api.test.js`, journey assertions in
+`fulfillment-api.test.js`.
+
+## Phase 3.6 — Hub-to-hub movement and network replenishment (ADR 0020, 0022)
+
+- `orderLegPlans`: the ordered transfer/delivery plan for an order.
+- Transfer legs major → own-zone minor, major → major across zones, satellite ↔ parent
+  major, backed by `transfer_out` / `transfer_in` movements and an idempotent receive gate.
+- Per-service capacity splitting of a leg (workstream N4) — done 2026-12-08.
+- Zone boundaries, hierarchy-only replenishment suggestions, hub-to-hub analytics (N7).
+- Deferred rename of storage zones to `storageAreas` (N6).
+
+Exit: an order served across hubs shows a real hub-to-hub leg backed by two ledger
+movements; the customer leg cannot start before the receiving hub confirms; no
+replenishment edge connects two minors or crosses zones without a major.
+
+**Status 2026-12-08:** the plan, the receive gate and the capacity split are **built** —
+`orderLegPlans`, transfer legs major → own-zone minor and major → major across zones,
+`transfer_out` / `transfer_in` movements, an idempotent `POST /shipments/:id/receive`, and
+hops that leave as capacity-sized parts (N4) whose next hop consumes exactly the batches
+they arrived in. The exit is **not yet met**: boundaries/replenishment/analytics (N7) and
+the storage-area rename (N6) remain.
+
 ## Phase 4 — Supply simulation and reliability (ADR 0013)
 
 - Production sites, seasonal factors and disruption events.

@@ -15,6 +15,7 @@ import { foldMovements, foldByKey, assertNonNegative } from '../../src/domain/st
 const HUB = '65f1a2b3c4d5e6f708192a3b';
 const PRODUCT = '65f1a2b3c4d5e6f708192a3c';
 const BATCH = '65f1a2b3c4d5e6f708192a3d';
+const ZONE = '65f1a2b3c4d5e6f708192a40';
 const ORG = '65f1a2b3c4d5e6f708192a3e';
 
 function movement(type, quantity, extra = {}) {
@@ -75,6 +76,20 @@ test('a dispatch removes physical stock and settles the commitment', () => {
   assert.equal(result.available, 70);
 });
 
+test('cancelling an allocated commitment releases it once', () => {
+  const result = foldMovements([
+    movement('receipt', 100),
+    movement('reservation', 30),
+    movement('allocation', 30),
+    movement('reservation_release', 30),
+  ]);
+
+  assert.equal(result.onHand, 100);
+  assert.equal(result.reserved, 0);
+  assert.equal(result.allocated, 0);
+  assert.equal(result.available, 100, 'the cancellation must free the committed units');
+});
+
 test('releasing a reservation returns the stock to available', () => {
   const result = foldMovements([
     movement('receipt', 100),
@@ -85,6 +100,18 @@ test('releasing a reservation returns the stock to available', () => {
   assert.equal(result.onHand, 100);
   assert.equal(result.reserved, 0);
   assert.equal(result.available, 100);
+});
+
+test('stock projection keys include organization and storage area', () => {
+  const base = { ...movement('receipt', 5), mode: 'live', storageAreaId: 'area-a' };
+  const levels = foldByKey([
+    { ...base, organizationId: 'org-a' },
+    { ...base, organizationId: 'org-b' },
+    { ...base, organizationId: 'org-a', storageAreaId: 'area-b' },
+  ]);
+
+  assert.equal(levels.length, 3, 'tenants and storage areas must never merge');
+  assert.ok(levels.every((level) => level.storageAreaId !== null));
 });
 
 test('transfers move physical stock out of one batch and into another', () => {
@@ -99,6 +126,19 @@ test('transfers move physical stock out of one batch and into another', () => {
 
   assert.equal(from.onHand, 30);
   assert.equal(to.onHand, 20);
+});
+
+test('a transfer-out settles the commitment while the goods leave the hub', () => {
+  const result = foldMovements([
+    movement('receipt', 10),
+    movement('reservation', 10),
+    movement('allocation', 10),
+    movement('transfer_out', 10),
+  ]);
+
+  assert.equal(result.onHand, 0, 'the units have left this hub');
+  assert.equal(result.allocated, 0, 'the commitment went with them, so nothing double counts');
+  assert.equal(result.available, 0);
 });
 
 test('a write-off is physical and keeps the reason on the row', () => {
@@ -151,7 +191,7 @@ test('movement validation rejects non-positive quantity, unknown type and bad mo
     organizationId: ORG,
     mode: 'live',
     hubId: HUB,
-    zoneName: 'cold',
+    storageAreaId: ZONE,
     productId: PRODUCT,
     batchId: BATCH,
     quantity: 5,
@@ -176,7 +216,7 @@ test('movement validation rejects non-positive quantity, unknown type and bad mo
     ValidationError,
   );
   assert.throws(
-    () => validateMovementInput({ ...valid, type: 'receipt', zoneName: 'attic' }),
+    () => validateMovementInput({ ...valid, type: 'receipt', storageAreaId: 'not-an-id' }),
     ValidationError,
   );
 });
@@ -186,7 +226,7 @@ test('a write-off requires a known reason', () => {
     organizationId: ORG,
     mode: 'live',
     hubId: HUB,
-    zoneName: 'cold',
+    storageAreaId: ZONE,
     productId: PRODUCT,
     batchId: BATCH,
     quantity: 1,
@@ -206,14 +246,14 @@ test('receipt and write-off payloads validate their own fields', () => {
   const receipt = validateReceiptInput({
     hubId: HUB,
     productId: PRODUCT,
-    zoneName: 'Cold',
+    storageAreaId: ZONE,
     quantity: 12,
   });
   assert.equal(receipt.mode, 'live');
-  assert.equal(receipt.zoneName, 'cold');
+  assert.equal(String(receipt.storageAreaId), ZONE);
 
   assert.throws(
-    () => validateReceiptInput({ hubId: HUB, productId: PRODUCT, zoneName: 'cold' }),
+    () => validateReceiptInput({ hubId: HUB, productId: PRODUCT, storageAreaId: ZONE }),
     ValidationError,
   );
 

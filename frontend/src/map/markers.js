@@ -89,6 +89,16 @@ export const LEGEND_CONTEXT_ITEMS = Object.freeze([
   { key: 'cluster', label: 'Cluster', sample: 'cluster' },
 ]);
 
+// ADR 0020: the network is drawn only on the zones view, so its legend group is
+// conditional. The labels stay inside the same single-column text budget.
+export const NETWORK_LEGEND_ITEMS = Object.freeze([
+  { key: 'major', label: 'Major hub', sample: 'major' },
+  { key: 'minor', label: 'Minor hub', sample: 'minor' },
+  { key: 'satellite', label: 'Satellite hub', sample: 'satellite' },
+  { key: 'coverage', label: 'Coverage radius', sample: 'coverage' },
+  { key: 'extent', label: 'Zone extent', sample: 'extent' },
+]);
+
 // The legend is a single column, so the longest label sets its width. Measured
 // in Chrome with the app font stack at 11px: the 21-character
 // "Unknown (not plotted)" is 111px, i.e. ~5.3px per character. The legend's
@@ -133,6 +143,7 @@ export function legendLabels() {
     for (const item of group.items) labels.push(item.label);
   }
   for (const item of LEGEND_CONTEXT_ITEMS) labels.push(item.label);
+  for (const item of NETWORK_LEGEND_ITEMS) labels.push(item.label);
   return labels;
 }
 

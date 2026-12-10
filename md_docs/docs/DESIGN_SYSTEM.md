@@ -243,6 +243,8 @@ Root font size: `14px`. Stack: `'Segoe UI Variable Text', 'Segoe UI', system-ui,
 | Exception surface      | `frontend/src/map/ExceptionPanel.jsx`       | Exception record evidence (state, age, actors, resolution note) and permission-gated Acknowledge / Resolve actions, mounted in the detail rail (Phase 1 close-out; gap 26) |
 | Create workflow        | `frontend/src/map/ShipmentCreate.jsx`       | Map-linked origin/destination picking, 3-step progress, reference generator, mode/carrier/ETA, route preview                                                               |
 | Analytics workspace    | `frontend/src/analytics/AnalyticsPanel.jsx` | 50px KPI strip + fixed drawer with pipeline-backed charts and accessible data tables                                                                                       |
+| Inventory workspace    | `frontend/src/fulfillment/InventoryView.jsx` | Hub selector, catalogue/receipt/write-off forms, derived stock table; inline API errors; no absolute stock edits                                                          |
+| Orders workspace       | `frontend/src/fulfillment/OrdersView.jsx`   | Map destination picker, multi-line order form, order queue, allocation split with reasons, dispatch/cancel actions                                                        |
 | Sign-in modal          | `frontend/src/session/LoginScreen.jsx`      | Flat `--surface-1` backdrop, `--surface-2` card, operational copy                                                                                                          |
 
 ### 9.1 Exception surface — Phase 1 close-out
