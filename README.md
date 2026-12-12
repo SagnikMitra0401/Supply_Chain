@@ -1,144 +1,164 @@
 # Supply Chain Control Tower
 
-Product, architecture and design documentation is the source of truth and lives in
-[`md_docs/`](md_docs/README.md). Start there before changing code.
+A map-first, multi-tenant supply chain & fulfillment control tower built with **React + Vite**, **Express + Socket.IO**, and **MongoDB** (replica set).
 
-## Current state: Phase 1 complete (through M8)
+Product, architecture, and design documentation lives in [`md_docs/`](md_docs/README.md) (including ADRs `0001`–`0022` and [`DEPLOYMENT.md`](md_docs/docs/DEPLOYMENT.md)).
 
-Phase 1 is closed. Authentication and tenancy, shipment/carrier/hub models, the Leaflet +
-OpenFreeMap map shell, map-driven shipment creation, the shipment detail panel with its
-lifecycle timeline, carrier assignment, guarded status transitions, audit records, filtered
-and viewport-bounded shipment queries, aggregation-backed charts, and the exception surface
-(acknowledge/resolve with evidence and audit) all exist. A signed-out visitor sees only the
-sign-in screen; the workspace opens after sign-in with an organization membership.
+---
 
-Charts are backed by named aggregation pipelines (`shipmentCountsByStatus`,
-`shipmentThroughputByDay`) and each response reports its range, timezone, mode and freshness.
+## Implemented Capabilities
 
-An `exception` status shipment carries an exception record that an authorized operator can
-acknowledge and resolve with a recorded reason; every command is audited and appears on the
-shipment timeline. Resolving an exception never changes the shipment's lifecycle status.
+- **Identity, Tenancy & Security** (`backend/src/auth/`)
+  - Cookie-based sessions (`sc_session`) with `SameSite=Lax` and double-submit CSRF protection (`sc_csrf`).
+  - Argon2id password hashing (12-character minimum policy), role-based permissions (`org_admin`, `ops_manager`, `dispatcher`, etc.), organization switching, general & login rate limiters, security headers, and audit logging.
+- **Map-First Workspace & Shipments** (`frontend/src/map/`, `backend/src/http/routes/shipments.js`, `map.js`)
+  - Leaflet + MapLibre GL canvas using OpenFreeMap tiles by default (`VITE_MAP_PROVIDER=openfreemap`).
+  - Map-driven shipment creation, screen-space clustering, viewport-bounded queries (`/api/v1/map/shipments`), filtering & search, carrier assignment, guarded status transitions, lifecycle timeline, and exception handling (`acknowledge` / `resolve` with required reason and audit trail).
+- **Fulfillment, Inventory & Network** (`frontend/src/fulfillment/`, `frontend/src/network/`, `frontend/src/storageAreas/`)
+  - **Products & Categories** (`/api/v1/products`, `/api/v1/product-categories`)
+  - **Inventory Ledger** (`/api/v1/inventory`) with batch/FEFO tracking and pooled capacity
+  - **Orders** (`/api/v1/orders`) with multi-leg shipment planning and transfers
+  - **Network, Hubs, Storage Areas & Transport Services** (`/api/v1/network`, `/api/v1/network-zones`, `/api/v1/hubs`, `/api/v1/storage-areas`, `/api/v1/transport-services`)
+- **Real-Time Event Pipeline** (`backend/src/outbox/`, `backend/src/realtime/`)
+  - In-process MongoDB outbox relay (`OUTBOX_ENABLED=true`) publishing domain events to authenticated Socket.IO rooms (`/events` namespace) with cursor-based resync.
+  - Frontend real-time updates are controlled by `VITE_REALTIME` (`0` by default for 15s polling; `1` to enable Socket.IO).
+- **Aggregation-Backed Analytics** (`backend/src/analytics/`, `frontend/src/analytics/`)
+  - Named pipelines under `/api/v1/analytics` (status counts, daily throughput, network analytics) reporting range, timezone, mode, and freshness metadata.
+- **Live vs. Simulation Isolation**
+  - Shipments and operational views carry a `mode` (`live` / `simulation`) and default to live data. Simulation writes are controlled by `ALLOW_SIMULATION` (defaults to `true` in development/test and `false` in production).
 
-Real-time delivery is **not** built: there is no WebSocket in this phase, and the workspace
-says so rather than implying pushed updates. Simulation _controls_ are deferred to Phase 4,
-though shipments already carry a `mode` and live views exclude simulation by default.
+---
 
-Next is Phase 2 (event pipeline and real-time); see `md_docs/docs/ROADMAP.md`.
+## Repository Structure
 
-Operational views default to live data. Simulation shipments only appear when the operator
-selects simulation, and the server can disable simulation entirely with `ALLOW_SIMULATION`
-(off by default in production).
-
-## Local development
-
-Two independent npm packages, Node.js 22 or newer:
-
-```bash
-npm --prefix backend install
-npm --prefix frontend install
+```text
+.
+├── backend/                  # Express 5 API, domain logic, MongoDB stores, outbox relay, Socket.IO
+│   ├── scripts/              # seed-dev.js, migrate-storage-areas.js, scan-secrets.js, CI/test helpers
+│   ├── src/
+│   │   ├── analytics/        # MongoDB aggregation pipelines
+│   │   ├── auth/             # Sessions, CSRF, Argon2id, RBAC, rate limiting
+│   │   ├── config/           # Environment loader & validation (env.js)
+│   │   ├── db/               # Mongo client, indexes, transactions, migrations
+│   │   ├── domain/           # Core business rules (shipments, orders, inventory, network, geo)
+│   │   ├── events/           # Domain event envelopes, ordering, outbox store
+│   │   ├── http/             # Express app, middleware, resources, and v1 routes
+│   │   ├── outbox/           # In-process MongoDB outbox relay
+│   │   ├── realtime/         # Socket.IO gateway, rooms, publisher, cursor resync
+│   │   └── store/            # MongoDB persistence layer
+│   └── test/                 # node:test unit & integration suites
+├── frontend/                 # React 19 + Vite 8 SPA
+│   ├── src/
+│   │   ├── analytics/        # AnalyticsPanel & query helpers
+│   │   ├── api/              # Same-origin fetch client & rate-limit handling
+│   │   ├── fulfillment/      # OrdersView & InventoryView
+│   │   ├── map/              # MapView, ShipmentList, ShipmentDetail, ShipmentCreate, FilterBar, ExceptionPanel
+│   │   ├── network/          # NetworkView
+│   │   ├── realtime/         # Socket.IO client & state merge helpers
+│   │   ├── session/          # LoginScreen, allowedModes, organizationSwitch
+│   │   ├── shell/            # Header & workspace shell
+│   │   └── storageAreas/     # StorageAreaManager
+│   ├── test/                 # Vitest unit, jsdom component, and design-token tests
+│   ├── vercel.json           # Same-origin rewrites (/api/*, /ready) to Render backend + SPA fallback
+│   └── vite.config.js        # Dev proxy (/api, /ready -> 127.0.0.1:4000) & Vitest config
+├── e2e/                      # Playwright end-to-end browser tests
+├── md_docs/                  # Architecture, ADRs (0001–0022), roadmap, and deployment docs
+├── .github/workflows/ci.yml  # CI: lint, tests, format check, npm audit, secret scan, frontend build
+└── docker-compose.yml        # Optional local MongoDB 7 (rs0 replica set) & Redis 7
 ```
 
-Copy `backend/.env.example` to `backend/.env` and `frontend/.env.example` to `frontend/.env`,
-then run the API (default port 4000) and the frontend (port 5173):
+---
 
+## API Overview
+
+| Prefix / Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Process liveness (no DB dependency) |
+| `GET /ready` | Readiness check (`200` when MongoDB responds, `503` otherwise) |
+| `/api/v1/auth` | Sign-in, sign-out, session inspection, organization switching |
+| `/api/v1/shipments` | CRUD, filtering, carrier assignment, status transitions, timeline, audit, exceptions |
+| `/api/v1/map` | Viewport-bounded map queries (`bbox`) |
+| `/api/v1/carriers` | Organization carrier directory |
+| `/api/v1/hubs` | Fulfillment/logistics hubs |
+| `/api/v1/storage-areas` | Hub storage areas (`/api/v1/zones` kept as deprecated alias) |
+| `/api/v1/products`, `/api/v1/product-categories` | Product catalog & categories |
+| `/api/v1/inventory` | Inventory ledger, batches, stock movements |
+| `/api/v1/orders` | Multi-leg orders & transfers |
+| `/api/v1/network`, `/api/v1/network-zones` | Network topology & organization-owned zones |
+| `/api/v1/transport-services` | Transport service definitions |
+| `/api/v1/analytics` | Overview, throughput, and network aggregation pipelines |
+
+---
+
+## Local Development
+
+**Prerequisites:** Node.js **22+** (CI runs Node 24) and a **MongoDB replica set** (required for multi-document transactions).
+
+1. **Install dependencies:**
+   ```bash
+   npm --prefix backend install
+   npm --prefix frontend install
+   ```
+
+2. **Configure environment files:**
+   Copy `backend/.env.example` to `backend/.env` and `frontend/.env.example` to `frontend/.env`.
+
+3. **Provide MongoDB (pick one):**
+   - **Option A — MongoDB Atlas:** Create a free M0 cluster (all Atlas clusters are replica sets) and set `MONGODB_URI` in `backend/.env`.
+   - **Option B — Docker Compose:** Run a local single-node replica set (`rs0`) and optional Redis:
+     ```bash
+     docker compose up -d
+     ```
+     *(Redis is optional and not required by the application.)*
+
+4. **Seed the initial admin user & organization:**
+   Set `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (12+ chars), and `SEED_ORGANIZATION_NAME` in `backend/.env` (or shell env), then run:
+   ```bash
+   npm --prefix backend run seed
+   ```
+
+5. **Start the API and frontend:**
+   ```bash
+   npm --prefix backend run dev     # http://127.0.0.1:4000
+   npm --prefix frontend run dev    # http://localhost:5173
+   ```
+   Open **<http://localhost:5173>** (not `127.0.0.1:5173`) so the origin matches `CLIENT_ORIGIN` for cookies and CSRF checks. Vite proxies `/api` and `/ready` to the backend.
+
+---
+
+## Tests, Linting & Builds
+
+### Backend (`backend/`)
+Database-backed tests require `MONGODB_URI` pointing to a replica set and only write to databases whose name ends in `_test` (without `MONGODB_URI`, DB-backed tests are skipped):
 ```bash
-npm --prefix backend run dev
-npm --prefix frontend run dev
+npm --prefix backend test
+npm --prefix backend run lint
+npm --prefix backend run format:check
+node backend/scripts/scan-secrets.js .
 ```
 
-Open the frontend at <http://localhost:5173>, not `127.0.0.1:5173`: the API allowlists the
-`localhost` origin for browser sign-in and CSRF checks. The Vite dev server proxies `/ready`
-and `/api` to the API so the browser stays same-origin.
-
-## Tests
-
+### Frontend (`frontend/`)
 ```bash
-npm --prefix backend test          # node:test; DB-backed tests skip without MONGODB_URI
-npm --prefix frontend test         # Vitest: pure functions plus jsdom component tests
+npm --prefix frontend test
 npm --prefix frontend run build
+npm --prefix frontend run lint
+npm --prefix frontend run format:check
 ```
 
-Database-backed backend tests need `MONGODB_URI` set and only ever write to a database whose
-name ends in `_test`, which they derive from the configured URI. With no URI they are skipped
-rather than failed, so a plain `npm test` runs in seconds.
+### End-to-End (`e2e/`)
+Playwright browser tests drive the real frontend against the real API and a disposable `*_test` database. See [`e2e/README.md`](e2e/README.md) for setup and execution steps.
 
-Live browser click tests live in `e2e/` and drive the real API against a disposable database;
-see [`e2e/README.md`](e2e/README.md). They are not part of the unit suites and are run
-deliberately before a release review.
+---
 
-- `GET /health` — API liveness, no dependencies.
-- `GET /ready` — 200 when MongoDB answers, 503 `degraded` when it does not.
-- `GET /api/v1/shipments` — filters: `status`, `carrierId`, `mode`, `updatedAfter`,
-  `updatedBefore` and `search` (reference substring); bounded to 50 rows.
-- `GET /api/v1/map/shipments?bbox=west,south,east,north` — the same filters, limited to
-  shipments whose current location falls inside the viewport; bounded to 200 rows and reports
-  `truncated`.
-- `POST /api/v1/shipments`, `GET /api/v1/shipments/:id` — session required; creation also
-  needs the CSRF token and active organization.
-- `GET /api/v1/shipments/:id/events` — the shipment's lifecycle timeline, oldest first.
-- `GET /api/v1/shipments/:id/audit` — audit records; requires `audit.read` (organization
-  administrators and operations managers).
-- `GET /api/v1/carriers` — carriers in the active organization for assignment.
-- `POST /api/v1/carriers` — creates a carrier; requires `carrier.write` (organization
-  administrators and operations managers).
-- `POST /api/v1/shipments/:id/status` — guarded status transition; invalid transitions and
-  stale writes are rejected with `409`.
-- `POST /api/v1/shipments/:id/assign-carrier` — assigns an organization carrier and records
-  the change on the timeline.
-- `POST /api/v1/shipments/:id/exception/acknowledge` — acknowledges the shipment's open
-  exception (`exception.acknowledge`); `409` unless the record is `open`.
-- `POST /api/v1/shipments/:id/exception/resolve` — resolves an open or acknowledged exception
-  with a required reason (`exception.resolve`); does not change the shipment status. Each
-  command writes one tracking event and one audit record.
+## Deployment (MongoDB Atlas + Render + Vercel)
 
-Shipment mutations write the shipment, its timeline event and the audit record in one MongoDB
-transaction, so a replica-set deployment is required. This repository uses an Atlas development
-cluster, which is a replica set; Docker Compose is an equivalent local alternative (see below).
+1. **MongoDB Atlas:** Provision a cluster, create a least-privilege DB user, and configure Network Access (`0.0.0.0/0` or Render outbound IPs).
+2. **Render (Backend Web Service):**
+   - **Root Directory:** `backend` | **Build:** `npm install` | **Start:** `npm start` | **Health Check:** `/ready`
+   - **Env Vars:** `NODE_ENV=production`, `MONGODB_URI`, `CLIENT_ORIGIN` (bare Vercel origin, no trailing `/`), `LOG_LEVEL=info`, `ALLOW_SIMULATION=false`, `OUTBOX_ENABLED=true`.
+   - Run `npm run seed` once against the production `MONGODB_URI` to create the initial admin user.
+3. **Vercel (Frontend):**
+   - **Root Directory:** `frontend` | **Framework:** `Vite` | **Build:** `npm run build` | **Output:** `dist`
+   - **Env Vars:** `VITE_MAP_PROVIDER=openfreemap`, `VITE_REALTIME=0` (leave `VITE_API_BASE_URL` unset so [`frontend/vercel.json`](frontend/vercel.json) proxies `/api/*` and `/ready` same-origin to Render for `SameSite=Lax` cookies).
 
-Node loads `backend/.env`, but variables already set in the shell take precedence. That is how
-Render injects `PORT` in production. If a local value seems ignored, check `unset PORT` and the
-other names first.
-
-## Local MongoDB and Redis
-
-A **replica set** is required because shipment mutations run in a multi-document
-transaction. Two equivalent paths are documented; the Atlas path is the one used for the
-checks in this repository, so it is listed first and needs no Docker.
-
-### Option A — Atlas development cluster (no Docker; the verified path)
-
-1. Create a free MongoDB Atlas cluster (Atlas clusters are replica sets) and a
-   least-privilege database user.
-2. Allow the IP you connect from in Atlas network access.
-3. Put the connection string in `backend/.env` as `MONGODB_URI`. The password belongs
-   there, never in source control or this file.
-
-To run tests against a throwaway database, point `MONGODB_URI` at a name ending in
-`_test` (for example `supply_chain_test`). The test helper appends a suffix itself, so
-integration tests never touch your development data:
-
-```powershell
-# backend integration tests (needs a replica set, no Docker)
-cd backend
-$env:MONGODB_URI = '<your Atlas URI>'
-$env:NODE_ENV = 'test'
-npm test
-```
-
-The Playwright browser suite seeds and uses `supply_chain_e2e_test`; see `e2e/README.md`.
-
-### Option B — Docker Compose
-
-`docker-compose.yml` runs MongoDB as a single-node replica set and Redis:
-
-```bash
-docker compose up -d
-```
-
-Docker was not running on the development machine when this repository was set up, so the
-compose path has not been verified there. It is an alternative, not a requirement.
-
-**Redis is optional and not needed for Phase 2** (ADR 0017, ADR 0018). The event pipeline
-uses a MongoDB outbox relay, and the in-process rate limiter needs no Redis. The compose
-Redis service remains for anyone who has Docker; nothing in the app requires it, and the CI
-workflow does not start it.
+See [`md_docs/docs/DEPLOYMENT.md`](md_docs/docs/DEPLOYMENT.md) for the full operational checklist.
