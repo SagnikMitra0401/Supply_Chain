@@ -114,12 +114,46 @@ transactions. An Atlas cluster is a replica set and needs no Docker; `docker com
 equivalent local alternative. Tests never touch a database whose name does not end in
 `_test`.
 
-- `backend`: `npm test` (Node's built-in runner). The test helper rewrites the database name
+A hosted cluster may allow collection writes but not `dropDatabase`; the Atlas role
+`readWriteAnyDatabase` is one such case. The reset therefore drops every collection of a test
+database by name (`testkit/testDatabase.js: resetTestDatabase`) and never drops the database
+itself. `scripts/clean-test-databases.js` empties the same way before a run.
+
+- `backend`: `npm test` (Node's built-in runner). The runner uses one worker at a time, a
+  three-minute per-test timeout and `--test-force-exit`, so a leaked database handle cannot
+  stall the run against a shared cluster. A test that exceeds the timeout fails with a named
+  error instead of hanging the suite. Every file resets the same test database before use,
+  so the cluster never holds more than one test database's collections; a hosted free tier
+  caps the whole cluster at 500 collections.
+  The test helper rewrites the database name
   to `<base>_<label>_test`, so every test file is isolated. Set `MONGODB_URI` and
-  `NODE_ENV=test`. Last observed: **217 passed, 0 skipped** against the Atlas replica set.
-- `frontend`: `npm test` (Vitest). Last observed: **239 passed** across 32 files, including
+  `NODE_ENV=test`. Last observed: **365 passed, 0 skipped** against the Atlas replica set,
+  including `test/fulfillment/portal-api.test.js`, the zone-boundary cases in
+  `test/domain/geo.test.js` and `test/fulfillment/network-api.test.js`, and the
+  boundary-plan cases in `test/domain/legPlan.test.js`, plus the replenishment rules in
+  `test/domain/replenishment.test.js`, the suggestion case in `network-api.test.js`, and
+  the satellite grouping and `hubsWithoutParent` cases in
+  `test/analytics/analytics-api.test.js`, the network stock overview rules in
+  `  test/domain/networkStock.test.js` and the overview, in-transit, ledger and cross-tenant
+  cases in `test/fulfillment/inventory-overview-api.test.js`. I2 adds five domain cases in
+  `test/domain/stockTransfers.test.js` and one API case in
+  `test/fulfillment/stock-transfer-api.test.js` (hierarchy routes, immediate departure,
+  FEFO batch loads and capacity parts, receive gate, cross-zone hop release, destination
+  capacity refusal, simulation isolation, concurrent oversell guard, permissions and
+  tenant scope); these pass together with `inventory-overview-api.test.js` and
+  `transfer-api.test.js` (8 tests).
+- `frontend`: `npm test` (Vitest). Last observed: **378 passed** across 52 files, including
   the design-token tests (`test/design/`), the component tests (`test/components/`) and the
-  exception-panel tests.
+  exception-panel tests. The portal cart keeps unsaved edits when a slow read returns
+  (`portalApp.test.jsx`), a customer session sends no tower read (`customerSession.test.jsx`)
+  and map pins use latitude then longitude (`mapPins.test.jsx`). A zone boundary reaches the
+  map as an outline, a boundary is drawn from map clicks and saved, and it can be cleared
+  (`networkView.test.jsx`); the journey names the zone rule (`orderRoute.test.js`) and the
+  Inventory tab lists replenishment suggestions (`replenishment.test.jsx`), shows the
+  network stock table, switches hub and reads the ledger (`inventoryOverview.test.jsx`),
+  sends a pre-filled stock transfer and receives a part (`stockTransfers.test.jsx`), and
+  the analytics drawer groups satellite exceptions and names the parent major
+  (`analyticsStates.test.jsx`).
 - `e2e`: Playwright click tests against the real API, the real frontend and a disposable
   Atlas database named `supply_chain_e2e_test`. Seed it with `npm run seed`, start the API
   on `:4000` and the frontend on `:5173`, then `npx playwright test`. See `e2e/README.md`

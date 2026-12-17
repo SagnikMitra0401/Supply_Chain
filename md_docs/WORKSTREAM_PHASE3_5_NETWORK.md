@@ -2,8 +2,9 @@
 
 > **Status 2026-12-09:** N1–N5 are implemented and click-tested, including the receipt
 > action in the Shipments panel and the shared hub/zone labels in the order queue and
-> detail. N7's analytics half (hub-to-hub volume, coverage gaps) is implemented; its
-> polygons and replenishment half are still planned. N6 (storage-area rename) is done
+> detail. N7's analytics half (hub-to-hub volume, coverage gaps) and its boundary
+> polygons (N7a), hierarchy-only replenishment (N7b) and satellite exceptions (N7c) are
+> implemented. N7 is complete; returns remain the open Phase 3 item. N6 (storage-area rename) is done
 > with a one-way migration. This document is the ordered plan the owner
 > asked for. Each slice names what it contracts, where it lives, how it is proven and when
 > it is done. Nothing here silently changes ADR 0011/0012/0014/0019 semantics.
@@ -182,7 +183,7 @@ steps. Other databases that hold pre-N6 data still need
 `node --env-file-if-exists=.env scripts/migrate-storage-areas.js` (dry run), then again
 with `--apply`.
 
-### N7 — Zone boundaries and replenishment ⏳ partially implemented
+### N7 — Zone boundaries and replenishment ✅ implemented
 
 **Goal:** the destination zone is a fact, not a nearest-major guess, and every replenishment
 edge is legal by the hierarchy itself, not by a caller's good behaviour. Three slices, in
@@ -193,7 +194,21 @@ counts transfer legs per hub pair with hub names joined and reports
 `coverage: { hubsWithoutZone, zonesWithoutMajor }`. The analytics drawer shows both. Proof:
 `backend/test/analytics/analytics-api.test.js` and `frontend/test/components/analyticsStates.test.jsx`.
 
-#### N7a — Zone boundary polygons
+#### N7a — Zone boundary polygons ✅ implemented 2026-12-12
+
+Implemented: `networkZones.boundary` (one closed ring, no holes) is validated in
+`domain/geo.js`, stored by `POST`/`PATCH /network-zones`, refused on overlap with
+`409 ZONE_BOUNDARY_OVERLAP`, indexed with `2dsphere`, and returned with `hasBoundary`.
+`resolveDestinationZone` in `domain/legPlan.js` uses containment when the zone has a
+boundary and a major, falls back to the nearest major otherwise, and returns `zoneBasis`
+only in the journey `route` (the plan rows do not duplicate it). The Network tab draws the
+ring as a solid outline instead of the estimated circle, and the order detail names the
+rule. The Network tab sets a boundary in place: **Set boundary**, click map corners,
+**Save boundary** (or **Redraw**/**Clear**), with the draft ring and its corners drawn on
+the map. Proof: `backend/test/domain/geo.test.js`, `backend/test/domain/legPlan.test.js`,
+`backend/test/fulfillment/network-api.test.js`, and
+`frontend/test/components/networkView.test.jsx`. Still planned below are the original
+contract lines, kept as the reference.
 
 - `networkZones.boundary`: optional GeoJSON `Polygon`, `null` means "no boundary set".
   Accept it on `POST /network-zones` and `PATCH /network-zones/:zoneId`, validate it in
@@ -214,7 +229,18 @@ counts transfer legs per hub pair with hub names joined and reports
   with no polygon; API test that a destination inside a polygon plans the leg chain of that
   zone; map test that the outline is drawn from the resource.
 
-#### N7b — Hierarchy-only replenishment
+#### N7b — Hierarchy-only replenishment ✅ implemented 2026-12-12
+
+Implemented: `GET /inventory/replenishment-suggestions?hubId=` folds both hubs' ledgers
+and answers the legal source, the products below their reorder point, the quantity capped
+by source stock and an optional service's `capacityUnits`, and a `basis` sentence.
+`domain/replenishment.js` holds the rules (minor → its zone's major, satellite → its parent
+major, a major is never replenished from below). The low-stock policy is the product's
+`reorderPointUnits` for now; the per-hub point of ADR 0013 can layer on top without
+changing the response. The Inventory tab lists the suggestions for the selected hub with
+the reason and never creates a transfer. Proof: `backend/test/domain/replenishment.test.js`
+and the stock case in `backend/test/fulfillment/network-api.test.js`. The original contract
+follows.
 
 - Read model, no new collection: `GET /api/v1/inventory/replenishment-suggestions?hubId=`
   answers `{ suggestions: [{ fromHubId, toHubId, productId, quantity, reason, basis }] }`
@@ -225,7 +251,7 @@ counts transfer legs per hub pair with hub names joined and reports
   satellite, and no edge crosses a zone boundary. A destination hub with no legal source
   answers an empty list plus a reason (`NO_MAJOR_IN_ZONE`, `SOURCE_OUT_OF_STOCK`), never a
   chain that invents capacity.
-- Quantity comes from the destination's shortfall against its threshold, capped by the
+- Quantity comes from the destination's shortfall against its reorder point, capped by the
   source's available stock and the transfer service's `capacityUnits` when the service is
   named. The response states the basis in words so the operator can check it.
 - UI: Inventory tab shows suggestions for the selected hub with the reason and an action
@@ -236,7 +262,17 @@ counts transfer legs per hub pair with hub names joined and reports
   satellite parent) and an API test that a cross-zone or minor-to-minor edge is impossible
   to obtain.
 
-#### N7c — Satellite exceptions in analytics
+#### N7c — Satellite exceptions in analytics ✅ implemented 2026-12-12
+
+Implemented: `GET /api/v1/analytics/network` answers one row per satellite with its parent
+major, zone and coverage radius, plus `exceptionCount` and `delayedCount` from legs that
+touch the satellite in the window (`satelliteExceptionsByHub` pipeline). `coverage` gains
+`hubsWithoutParent`, and a satellite with a missing or non-major parent keeps a null parent
+instead of being dropped. The analytics drawer has a satellite section after the hub
+volume chart. Proof: the network case in `backend/test/analytics/analytics-api.test.js`
+(grouping, parent name, zone, the new gap, organization scope) and
+`frontend/test/components/analyticsStates.test.jsx` (populated and empty). The original
+contract follows.
 
 - Extend `GET /api/v1/analytics/network` with exceptions grouped per satellite and its
   parent major, and with `coverage.hubsWithoutParent`.
@@ -296,6 +332,71 @@ and the lower copy had no hop or part. The journey is now the only leg table, an
 **Order legs** appears only when the journey read fails, with a sentence saying the hop
 position is missing.
 
+### C1–C6 — Customer side and the three-tab tower ✅ implemented 2026-12-12
+
+Owner decision: the control tower could not go further with invented orders, so the
+**customer side** was built first. The warehouse side already exists as stock, receipts,
+write-offs and transfers; it is now composed under Network instead of two more tabs.
+
+- **C1 — Identity and scope.** `customerAccounts` (code-unique per organization),
+  `memberships.customerAccountId`, role `customer` with `order.place` + `portal.read`,
+  `customer.read` / `customer.write` for operators, and customer-account CRUD. No data
+  migration: an order without an account is an operator order. ADR 0023.
+- **C2 — Sourcing preview and acceptance.** `POST /orders/sourcing-preview` reads the
+  same coverage rule as `allocate` and writes nothing; `POST /orders/:id/acceptance`
+  accepts (runs allocation) or declines with a reason. `Incoming` shows the count.
+- **C3 — Three tabs.** Shipments, Orders, Network. Storage areas and stock are sub-tabs of
+  Network; Customers is a sub-tab of Orders. The views are composed, not rewritten.
+- **C4 — Portal ordering.** The portal shell renders when the active role is `customer`.
+  Catalogue with an availability band, saved destination, live sourcing preview, and a
+  Place order button that stays disabled until the network can cover every line.
+- **C5 — Portal tracking.** Six customer stages, a progress bar, a promise banner, line
+  contents, per-shipment rows and a chronological history. One stage map, no internal
+  vocabulary, no hub names.
+- **C6 — Docs and demo.** ADR 0023, DATA_MODEL, API_REALTIME, REQUIREMENTS (FR-CUS-01..06),
+  MAP_UX, DESIGN_SYSTEM and this note. `scripts/seed-customer-demo.js` is idempotent and
+  creates one customer account, one portal user and up to three simulated orders.
+
+**Proof:** `backend/test/domain/sourcing.test.js` (coverage, split, short line, promise),
+`backend/test/domain/customerView.test.js` (every stage, delayed overlay, cancelled),
+`backend/test/auth/permissions.test.js` (customer role), and
+`backend/test/fulfillment/portal-api.test.js` (scope, 403 on tower reads, 404 on a foreign
+order, preview writes nothing, accept allocates, decline needs a reason). Frontend:
+`frontend/test/portal/portalState.test.js` and `portalApp.test.jsx`.
+
+#### C7 — Standard cart, confirmed orders
+
+Owner decision 2026-12-12: the customer side must work like a normal shopping portal.
+
+- **One editable cart.** `carts` holds item, quantity and the product's unit for one
+  account. `PUT /portal/cart` replaces every line in one write and increments `version`;
+  `GET /portal/cart` returns the draft with product names and units. Units now include
+  `metre` and `square_metre`, and a quantity is always a whole number of that unit, so the
+  stock ledger keeps counting.
+- **No lost update.** Every save carries the version the client last read. A stale save is
+  `409 CART_VERSION_CONFLICT` with the current cart, and the browser keeps the local edits
+  and adopts the new version, so the next save is an explicit choice. Checkout sends only
+  the version: the order is built from the server cart, not from client state, and the cart
+  is cleared afterwards.
+- **Every edit is logged.** Each cart save appends a `customer.cart_updated` audit entry
+  with the previous and new version and the line summary; each order appends
+  `customer.order_placed` with the cart version it consumed.
+- **Confirmed at placement.** There is no payment step, so a portal order is stored
+  `accepted` and status `placed`. The acceptance command and `Incoming` view remain for
+  any order that is pending, and now answer `409 ORDER_NOT_PENDING` for a confirmed one.
+- **Customers sub-tab form.** An operator can create a customer account (code, name,
+  address label) without leaving the Orders workspace.
+- Cancellation, refund and exchange are **not** in this slice.
+
+**Proof (no database needed):** `test/domain/cart.test.js` (duplicate line, whole quantity,
+bound, version), `test/domain/acceptance.test.js` (accept/decline rules), and
+`test/http/portalResources.test.js` (cart lines, stage mapping, leak guard). The
+`portal-api.test.js` walk covers cart save, a stale save, checkout from the cart, and the
+confirmed order.
+
+**Known limit:** the API test needs a reachable MongoDB. If the database is unreachable
+the test skips only when `MONGODB_URI` is unset; a live-but-unreachable cluster fails it.
+
 ## Phase-coverage matrix
 
 "Complete" means the original phase's **written exit criteria** are met by N1–N8, not
@@ -307,7 +408,7 @@ that adjacent work is nice to have.
 | Phase 2 — Live data / events | duplicate, late, out-of-order events; relay recovery | Already met | journey adds no new event type |
 | Phase 3 — Fulfillment domain | order split across hubs, reserved atomically, moved on map, **delivered**, returns, analytics | **Partially** | split/reserve/map movement, journey and **hub-to-hub transfer execution (N5)** are in place; **returns and analytics (N7) remain**. The Phase 3 exit sentence still needs those. |
 | **Phase 3.5 — Network & transport** (this document) | zone hierarchy, coverage, transport catalogue, journey visibility | **Fully met by N1–N4** | N4 enforces `capacityUnits`, so the transport catalogue is no longer advisory. |
-| **Phase 3.6 — Hub-to-hub movement** | transfer legs with ledger movements, receive gate, journey `at_hub` | **Partially** | N5 is done: real transfer legs, `transfer_out`/`transfer_in`, receive gate, `at_hub`. N7 (boundaries, hierarchy replenishment, analytics) and the N6 rename remain; N4 capacity splitting is done. |
+| **Phase 3.6 — Hub-to-hub movement** | transfer legs with ledger movements, receive gate, journey `at_hub` | **Fully met by N5 + N7** | N5 gives real transfer legs, `transfer_out`/`transfer_in`, the receive gate and `at_hub`; N4 splits legs by capacity; N7 completes boundaries, hierarchy replenishment and satellite analytics; N6 renamed storage areas. |
 | Phase 4 — Supply simulation | scenario disrupts a region, network re-balances | Not covered | blocked on N5/N7 for a truthful re-balance; simulation itself untouched |
 | Phase 5 — Reliability / real ingestion | one real source, documented gaps | Not covered | untouched |
 | Phase 6 — Intelligence | measured against baseline, non-mutating | Not covered | untouched |
@@ -336,3 +437,266 @@ Browser click test (manual, recorded in the task): create a zone → place a maj
 add a minor with coverage → add a satellite under the major → create a transport
 service → place an order with that service → allocate → dispatch → open Journey and
 confirm stage, percent, source hub/zone and leg ETA.
+
+#### N7c refinement (2026-12-13)
+
+The fresh-eyes pass removed three fields the drawer never read: `coverageRadiusKm`,
+`zoneName` and `parentHubId` on each `satellites` row. The store no longer builds a zone
+name map or projects `coverageRadiusKm`, and zones are fetched as ids only. The drawer now
+renders all three ranked lists (status, hub pair, satellite) with one `ChartRow`, and the
+satellite pipeline name is a constant instead of a hard-coded string. A number the operator
+cannot act on is noise, so it is gone; `coverage.hubsWithoutParent` still carries the gap.
+
+### C8 — Customer cancellation before dispatch ✅ implemented 2026-12-13
+
+Owner decision 2026-12-13: the customer side needed the one action a normal shop has after
+checkout.
+
+- `POST /portal/orders/:orderId/cancel` (`order.place` + CSRF, body `{ reason }`) cancels an
+  order of the caller's own account. A missing reason is `400 REASON_REQUIRED`; a foreign id
+  is `404`, not `403`.
+- It calls the same store `cancel` the tower uses, so every `reserved` allocation is
+  released with `reservation_release` and the order becomes `cancelled`; a
+  `customer.order_cancelled` audit entry keeps the reason.
+- After dispatch the answer is `409 ORDER_ALREADY_SHIPPED` with a plain sentence. A return,
+  a refund and an exchange stay out of scope (ADR 0024).
+- The portal offers the action only while the stage is `received` or `preparing`.
+
+**Proof:** `backend/test/fulfillment/portal-api.test.js` (missing reason, foreign order,
+release of an allocated order, refusal after dispatch),
+`frontend/test/portal/portalState.test.js` (which stages offer the action).
+
+### C9 — Saved delivery addresses ✅ implemented 2026-12-14
+
+Owner decision 2026-12-14: a customer orders to a site, not to one fixed account point.
+
+- `customerAccountAddresses` holds the label, point, contact and `isDefault` for one
+  account. The first site is the default; `PUT /portal/addresses/:id/default` moves the
+  flag and sets `customerAccounts.defaultDestination` to the same point and label.
+- The portal lists sites by name only (`GET /portal/addresses`), adds one
+  (`POST /portal/addresses`, at most 20) and offers a picker above the catalogue. The
+  catalogue bands and the sourcing preview follow the chosen `addressId`; a raw
+  `destination` in a portal preview is `400 ADDRESS_SELECTION_REQUIRED`.
+- Checkout takes `addressId` and copies the site onto the order as `customerAddressId` and
+  `deliveryAddress { label, point }`. A foreign id is `404 ADDRESS_NOT_FOUND`; an account
+  with no saved site falls back to its destination, so old accounts keep working.
+- The operator order resource names the site, so the tower reads the same address the
+  customer chose. The portal never returns a point or a hub name. ADR 0025.
+- The demo seed saves two sites for the buyer: Durgapur (default) and Chennai, so the
+  picker shows a different plan and a different promise from one account.
+
+**Proof:** `backend/test/domain/customerAddresses.test.js` (validation, bound),
+`backend/test/http/portalResources.test.js` (no point in the payload, copied label), and
+`backend/test/fulfillment/portal-api.test.js` (first site default, foreign id 404, default
+move updates the account, catalogue and preview follow the site, checkout copies it, a raw
+point is refused). Frontend: `frontend/test/portal/portalState.test.js` (labels, fallback,
+draft checks) and `frontend/test/components/portalApp.test.jsx` (picker sends `addressId`,
+add-address form).
+
+### C10 — Order again ✅ implemented 2026-12-14
+
+- The portal order detail names every line by `productId` and the site as
+  `deliveryAddress { id, label }`.
+- **Order again** on a past order rebuilds the cart from the current catalogue at the cart
+  version the portal last read. An item the catalogue no longer lists is dropped and named
+  in the notice; the chosen site is kept when it is still saved.
+- Nothing is placed: the customer lands on the cart review step. A stale cart version keeps
+  the rebuilt lines as unsaved edits and shows the conflict, like any other save.
+- Docs: `REQUIREMENTS` FR-CUS-12, `API_REALTIME.md`. No new endpoint.
+
+**Proof:** `frontend/test/portal/portalState.test.js` (`reorderLines`: kept lines, dropped
+name, empty) and `frontend/test/components/portalApp.test.jsx` (the button writes the cart
+at the read version and names the missing item);
+`backend/test/http/portalResources.test.js` carries `productId` and the site id.
+
+### C15 — Storefront redesign ✅ implemented 2026-12-15
+
+Owner request 2026-12-15: the customer side must read as a real shopping platform from the
+first glance. References: Shopify Polaris patterns (<https://polaris.shopify.com/>),
+EverShop (<https://evershop.io/>), SparkLayer B2B ordering (<https://www.sparklayer.io/>),
+Baymard accounts and self-service guidance
+(<https://baymard.com/research-articles/current-state-accounts-selfservice>).
+
+- The portal is a light storefront with its own `--shop-*` and `--font-portal-*` tokens in
+  `:root`; the dark tower theme is untouched. Tokens, contrast table and rules are in
+  `DESIGN_SYSTEM.md` §11.
+- Shell: top bar with brand and shop name; one nav with Shop, Cart (unit badge only),
+  Orders and Account; avatar and Sign out. At ≤900 px it is a fixed bottom nav. A
+  sticky dark cart bar shows units while the cart has items and the cart page is closed.
+- Shop: hero with the delivery-site select, client-side search over name or SKU
+  (`filterProducts`), product cards with `ProductArt` tiles. The demo catalogue has no
+  photos: each product gets a flat tint (`productTone`, 4 tones) and a line glyph
+  (`productGlyph`: valve, gasket, roll, fitting, box) from its name and SKU. A card shows
+  **Add to cart**, then the quantity stepper in its place.
+- Cart: line cards with stepper and remove; **Save cart** stays explicit (C7 versioning);
+  summary with Check delivery result, optional reference and Place order. `submitOrder`
+  adopts the cart the server cleared with the order, so the shop does not show placed
+  lines until the read ends.
+- Orders: order cards; the detail (tracker, items with Order again, shipments, history,
+  address, cancel) replaces the list inside Orders and **All orders** goes back. Account:
+  profile facts, saved addresses with the default action, add form.
+- No API, domain or data change; no new dependency. No hub name, stock figure or internal
+  code reaches the shell; the tests assert there is no "hub" text.
+- Proof: `frontend/test/portal/portalState.test.js` (glyph, tone, search, initials, stage
+  tone), `frontend/test/components/portalApp.test.jsx` (badge, cart bar, search, save,
+  check, place, order again, order detail and back), `frontend/test/design/{contrast,
+  typography}.test.js`, screenshots `screenshots/c15-*.png`. Frontend suite 365 tests pass.
+
+### Customer-side plan 2026-12-15 (C11–C14, not built yet)
+
+Owner request 2026-12-15: every order needs a customer-facing id, tracking must be a
+clear place, and help needs a thread on the order. The plan follows what established
+shops do: Shopify shows a human order number (`name`, e.g. `#1001`) and keeps the
+internal `id` for lookups; tracking pages translate internal states into a few plain
+stages with an estimate and a delay message; support tools keep one ticket thread per
+order with a status. References:
+
+- Shopify Order API, `name` vs `id`: <https://shopify.dev/docs/api/customer-account-ui-extensions/2026-04/target-apis/order-apis/order-api>
+- Shopify order status pages: <https://help.shopify.com/en/manual/orders/status-tracking/order-status-overview>
+- Baymard, accounts and self-service tracking: <https://baymard.com/research-articles/current-state-accounts-selfservice>
+- Intercom ticket states: <https://www.intercom.com/help/en/articles/9730130-how-ticket-states-work>
+- 17TRACK, tracking pages that reduce support work: <https://www.17track.net/en/blog/order-tracking-pages-that-reduce-customer-support-work>
+
+#### C11 — Order number (identity) ✅ implemented 2026-12-15
+
+- `customerOrders.orderNumber` is `ORD-<YYYY>-<6 digits>`, unique per organization. A
+  counter per organization and year gives the sequence; a failed order leaves a gap,
+  never a repeat. A partial unique index is the second guard. `_id` stays internal;
+  `reference` stays the operator reference.
+- Portal list, detail, confirmation, cancel and reorder notices show the number. The
+  tower list shows it next to the reference. A resource read returns it on both surfaces.
+- Migration `scripts/add-order-numbers.js`: dry run by default, `--apply` numbers existing
+  orders oldest first and repeats safely. Run it with `node --env-file-if-exists=.env
+  scripts/add-order-numbers.js` (then add `--apply`) before the new version takes traffic,
+  so old orders keep their place in the sequence.
+- Deferred: a search box. The number is indexed and ready for it, but no surface has a
+  search field yet; C13's support queue can add one.
+- Proof: `backend/test/domain/orderNumber.test.js`, `backend/test/store/orderNumbers.test.js`
+  (parallel allocation, per-year reset, backfill order and re-run),
+  `backend/test/http/portalResources.test.js` and `backend/test/fulfillment/portal-api.test.js`
+  (the number on the portal and tower reads), `frontend/test/components/portalApp.test.jsx`
+  (the list shows the number and the reorder notice uses it).
+
+#### C12 — Tracking view ✅ implemented 2026-12-15
+
+- One **Track** card per order on the portal detail: the current stage, `estimate { at,
+  basis }` with its plain basis sentence (`service` = transport service time, `requested` =
+  the date the customer asked for), one next-step sentence, `latestAt` (latest milestone
+  or cancel time), the progress bar, the six customer stages with their times, and the
+  cancel entry with its reason and note when cancelled.
+- `estimateFor` in `backend/src/http/resources/portalOrders.js` picks the latest leg date
+  (split deliveries have one arrival), falls back to the requested window, then `null`.
+  The summary `promiseAt` reads the same value. A missing estimate says plainly "No
+  estimate yet" and explains when one appears.
+- `viewFor` gives **Out for delivery** a time from the moving delivery leg (latest part
+  wins). The timeline is built from the six customer stages only, so split parts and
+  transfer legs read as one entry, never an internal stage.
+- `nextStepNote` in `backend/src/domain/customerView.js` now states the next step for a
+  delayed order by its stage and never promises a time.
+- The separate History card is gone: the Track card is the one milestone list. An open
+  order refreshes every 30 s while the tab is visible (`TRACK_REFRESH_MS`); a failed
+  refresh keeps the last good view and shows no banner. No push (Phase 2).
+- Two bugs found while proving the view: `GET /portal/orders/:id` passed `order.id`, which
+  a hydrated order does not carry, so the journey was always `null` and no stage had a
+  time; it now passes `String(order._id ?? order.id)`. The portal shipment row used the
+  class `ship`, which is the tower's absolute map marker, so the row rendered outside its
+  card; it is now `.shipitem` / `.shiplist`.
+- Docs: `API_REALTIME.md`, `REQUIREMENTS` FR-CUS-14, `DESIGN_SYSTEM.md` §11.
+- Proof: `backend/test/domain/customerView.test.js` (next-step sentence per stage, delayed
+  stages, no promised time), `backend/test/http/portalResources.test.js` (estimate basis,
+  missing estimate, `latestAt`, split legs as one milestone, no leaked internal fields),
+  `backend/test/fulfillment/portal-api.test.js` (fresh order detail), plus
+  `frontend/test/portal/portalState.test.js` (`estimateNote`) and
+  `frontend/test/components/portalApp.test.jsx` (one Track panel, basis, empty estimate,
+  30 s refresh only on a visible tab).
+
+#### C13 — Help thread per order
+
+- Collections: `supportThreads` (`organizationId`, `orderId`, `customerAccountId`,
+  `status: open|closed`, `lastMessageAt`, unread counters) and `supportMessages`
+  (`threadId`, `authorRole: customer|operator`, `authorId`, `body`, `createdAt`, `readAt`).
+  One open thread per order.
+- Portal: **Get help** on the order with a reason (`where is my order`, `damaged`, `wrong
+  item`, `address`, `other`) and a message. The thread shows both sides, who wrote, when,
+  and whether the team has read it. The customer can close it.
+- Tower: a Support queue with unread counts, the order facts and a reply box. Replies are
+  plain text, permission `order.write`; the customer scope is checked on every read.
+- No internal vocabulary in the customer thread; no hub, stock or code names. Audit every
+  open, reply and close. Email/SMS is out of scope for this slice; in-app unread is enough.
+- Proof: domain tests for thread state and scope, API tests for foreign order 404, unread
+  counts and close rules, component tests for the portal and the tower queue.
+
+#### C14 — Cancellation hardening ✅ implemented 2026-12-15
+
+- `cancellation { reasonCode, note, by, at }` is stored on the order by the shared
+  `orders.cancel` store method. The customer sends a code from the fixed list in
+  `backend/src/domain/cancellation.js` (`ordered_mistake`, `wrong_items`,
+  `no_longer_needed`, `duplicate`, `other`) and an optional note of at most 500 characters;
+  the tower cancel takes an optional note and stores `reasonCode: 'operator'`. The audit
+  entry keeps `{ reasonCode, note }`. `FR-CUS-10` still allows a cancel only before a leg
+  moves; a dispatched order is refused and nothing is stored.
+- The portal detail carries `cancellation { reasonCode, reasonLabel, note, at }` and its
+  timeline ends with `Cancelled: <reasonLabel>` plus the note when given. Older cancelled
+  orders without a stored reason read plain `Cancelled`; a declined request keeps
+  `acceptance.reason`.
+- The tower order resource carries the same `cancellation`; the Orders queue row and the
+  selected-order facts show `Cancelled: <reasonLabel> — <note>`, so support does not need
+  the audit log. A declined portal order shows `Cancelled: Declined — <reason>`.
+- The portal cancel card has the reason select and the optional note; the card and the
+  post-cancel notice both say the held stock is released and nothing is charged.
+- The storefront review in the same pass (C15) removed things that did not earn their
+  place: the per-page uppercase kicker, the shop hero lead sentence, the order-count badge
+  on the nav (the cart badge stays), the duplicate bag icon and the unused CSS.
+- Proof: `backend/test/domain/cancellation.test.js`,
+  `backend/test/http/portalResources.test.js` (portal timeline and tower resource),
+  `backend/test/fulfillment/portal-api.test.js` (stored fields, portal and tower reads,
+  operator cancel, audit), `frontend/test/portal/portalState.test.js` (reason list),
+  `frontend/test/components/portalApp.test.jsx` (reason select, note, notice) and
+  `frontend/test/components/ordersRoute.test.jsx` (tower queue and detail).
+- Docs: `REQUIREMENTS` FR-CUS-10, `API_REALTIME.md`, `DATA_MODEL.md`, ADR 0024.
+
+#### Execution order and open decisions
+
+Build in this order, because each slice needs the one before it:
+
+1. **C11** first: the order number is shown by C12, C13 and C14, and the search reads it.
+   Intermediate work: counter collection and atomic allocation, unique index, backfill
+   migration, resource field on every order response, portal and tower labels, search.
+2. **C14** next: small and independent. It stores the cancellation reason that C13 shows in
+   a help thread.
+3. **C12** then: reads the journey and the order number; no new collection. Intermediate
+   work: next-step sentences, estimate basis, milestone filter, 30-second refresh.
+4. **C13** last: two collections, a portal thread and a tower queue with unread counts. It
+   is the largest slice and needs its own permissions and audit tests.
+
+Decisions to settle before the slice starts:
+
+- Order number format (`ORD-<YYYY>-<6 digits>` proposed) and the starting number.
+- Support response expectation shown to the customer (for example "within one working day").
+- Can a customer reopen a closed thread, or open a second one on the same order? Proposal:
+  one open thread, closed threads stay readable, a closed one cannot be reopened.
+- Retention for support messages: keep with the order until the organization deletes it.
+- Notification channel: in-app only for C13; email or SMS is a later slice.
+
+#### Gaps this plan fills
+
+Order identity (display vs internal), search by number, a single tracking surface, a
+customer-visible cancellation reason, and one help thread per order with unread state.
+Out of scope: refunds, payment, public tracking links, email/SMS, real-time push.
+
+### N8 — The planned road before dispatch ✅ implemented 2026-12-13
+
+`GET /orders/:orderId/route-plan` (`shipment.read`) runs the dispatch planner over the
+order's reserved and dispatched allocations and returns the hops with hub names, zones,
+roles and a status (`planned | active | received | delivered`). It writes nothing: no
+`orderLegPlans` row and no leg. The Orders detail shows the chain and the open hop, so an
+operator sees `Coimbatore Minor (Tamil Nadu) → Chennai Major (Tamil Nadu) → Kolkata Major
+(West Bengal) → Durgapur Minor (West Bengal) → customer` before anything moves. The portal
+never sees this read.
+
+**Demo data:** `backend/scripts/seed-demo-network.js` (`npm run seed:demo`) builds that
+exact network with real receipts, an operator login and a portal login. It is idempotent.
+
+**Proof:** `backend/test/fulfillment/route-plan-api.test.js` walks the four hops, the
+capacity split (two parts per hop), the receive gate and the final delivery, and asserts the
+read wrote no plan row.

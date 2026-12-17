@@ -50,6 +50,11 @@ async function request(path, { method = 'GET', body } = {}) {
 
 const ERROR_CODE_MESSAGES = Object.freeze({
   EXCEPTION_NOT_OPEN: 'This exception was already acknowledged or resolved. Reload the shipment.',
+  ORDER_NOT_PENDING: 'Another planner already decided this order. Refresh the queue.',
+  INSUFFICIENT_STOCK: 'No hub can cover this order right now. Check stock or decline it with a reason.',
+  CART_VERSION_CONFLICT: 'This cart changed in another tab. Review the latest cart before saving.',
+  CART_EMPTY: 'The cart is empty. Add at least one item.',
+  CUSTOMER_CODE_TAKEN: 'This organization already has a customer with that code.',
 });
 
 export function errorMessage(result) {
@@ -377,16 +382,44 @@ export async function listProductCategories() {
   return request('/api/v1/product-categories');
 }
 
+export async function getReplenishmentSuggestions(hubId, transportServiceId = '') {
+  const params = new URLSearchParams({ hubId });
+  if (transportServiceId) params.set('transportServiceId', transportServiceId);
+  return request(`/api/v1/inventory/replenishment-suggestions?${params.toString()}`);
+}
+
 export async function getHubStock(hubId, query = '') {
   return request(
     `/api/v1/hubs/${encodeURIComponent(hubId)}/stock${query ? `?${query}` : ''}`,
   );
 }
 
+// I1: the whole-network stock read and the movement ledger behind one hub.
+export async function getInventoryOverview() {
+  return request('/api/v1/inventory/overview');
+}
+
+export async function getHubMovements(hubId, limit = 25) {
+  return request(`/api/v1/hubs/${encodeURIComponent(hubId)}/movements?limit=${limit}`);
+}
+
 export async function listHubBatches(hubId, query = '') {
   return request(
     `/api/v1/hubs/${encodeURIComponent(hubId)}/batches${query ? `?${query}` : ''}`,
   );
+}
+
+// I2: stock transfers between hubs along the hierarchy. The first hop leaves at
+// creation; its legs are ordinary transfer shipments received by the same gate.
+export async function listStockTransfers(hubId = '', limit = 25) {
+  const params = new URLSearchParams();
+  if (hubId) params.set('hubId', hubId);
+  params.set('limit', String(limit));
+  return request(`/api/v1/inventory/transfers?${params.toString()}`);
+}
+
+export async function createStockTransfer(input) {
+  return request('/api/v1/inventory/transfers', { method: 'POST', body: input });
 }
 
 export async function receiveStock(input) {
@@ -489,4 +522,96 @@ export async function createTransportService(input) {
 // ADR 0022: derived journey for one order.
 export async function getOrderJourney(orderId) {
   return request(`/api/v1/orders/${encodeURIComponent(orderId)}/journey`);
+}
+
+// N8: the planned hub chain before dispatch. A read; nothing is written.
+export async function getOrderRoutePlan(orderId) {
+  return request(`/api/v1/orders/${encodeURIComponent(orderId)}/route-plan`);
+}
+
+// ADR 0023: customer accounts and the acceptance gate. A portal order is a
+// request until a planner accepts it, and declining it needs a reason.
+export async function listCustomerAccounts() {
+  return request('/api/v1/customer-accounts');
+}
+
+export async function createCustomerAccount(input) {
+  return request('/api/v1/customer-accounts', { method: 'POST', body: input });
+}
+
+export async function acceptOrder(orderId) {
+  return orderRequest(`/api/v1/orders/${encodeURIComponent(orderId)}/acceptance`, {
+    method: 'POST',
+    body: { decision: 'accept' },
+  });
+}
+
+export async function declineOrder(orderId, reason) {
+  return orderRequest(`/api/v1/orders/${encodeURIComponent(orderId)}/acceptance`, {
+    method: 'POST',
+    body: { decision: 'decline', reason },
+  });
+}
+
+// The same coverage rule the allocation applies, read before anything is written.
+export async function postSourcingPreview(input) {
+  return request('/api/v1/orders/sourcing-preview', { method: 'POST', body: input });
+}
+
+// The customer portal reads only its own account. No hub, stock or tower call
+// exists here (ADR 0023).
+export async function getPortalCatalogue(addressId = null) {
+  const query = addressId ? `?addressId=${encodeURIComponent(addressId)}` : '';
+  return request(`/api/v1/portal/catalogue${query}`);
+}
+
+// C9: the saved delivery sites of this account. A saved site never carries its
+// point into the browser; the picker only needs a name.
+export async function getPortalAddresses() {
+  return request('/api/v1/portal/addresses');
+}
+
+export async function addPortalAddress(input) {
+  return request('/api/v1/portal/addresses', { method: 'POST', body: input });
+}
+
+export async function setDefaultPortalAddress(addressId) {
+  return request(`/api/v1/portal/addresses/${encodeURIComponent(addressId)}/default`, {
+    method: 'PUT',
+  });
+}
+
+export async function postPortalPreview(input) {
+  return request('/api/v1/portal/sourcing-preview', { method: 'POST', body: input });
+}
+
+export async function listPortalOrders() {
+  return request('/api/v1/portal/orders');
+}
+
+export async function getPortalOrder(orderId) {
+  return request(`/api/v1/portal/orders/${encodeURIComponent(orderId)}`);
+}
+
+// C8/C14: a customer cancels an order that has not left a hub, with a reason
+// code from the fixed list and an optional note.
+export async function cancelPortalOrder(orderId, reasonCode, note = '') {
+  return request(`/api/v1/portal/orders/${encodeURIComponent(orderId)}/cancel`, {
+    method: 'POST',
+    body: note ? { reasonCode, note } : { reasonCode },
+  });
+}
+
+export async function createPortalOrder(input) {
+  return request('/api/v1/portal/orders', { method: 'POST', body: input });
+}
+
+// C7: one server-side cart. `version` is the concurrency control — a stale save
+// is refused with 409 CART_VERSION_CONFLICT and the current cart comes back.
+export async function getPortalCart() {
+  return request('/api/v1/portal/cart');
+}
+
+export async function savePortalCart(version, lines) {
+  return request('/api/v1/portal/cart', { method: 'PUT', body: { version, lines } });
 }

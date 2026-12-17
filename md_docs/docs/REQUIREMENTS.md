@@ -53,6 +53,11 @@ IDs are stable references for issues and tests.
 - FR-FUL-22: A reorder policy per hub and product proposes replenishment from production or a major hub when stock falls below the reorder point.
 - FR-FUL-23: Replenishment proposals use a straight-through policy: within-threshold requests are automated and sampled for later review; others require approval with a recommendation drawn from similar past cases (ADR 0015).
 - FR-FUL-24: The replenishment engine reads a single clock that supports an acceleration factor; real time is factor 1 (ADR 0013).
+- FR-FUL-25 (I1): The network stock overview returns every hub grouped by network zone with on-hand, available, low-line count and in-transit units, plus each product's stock per hub. A line is low only when the hub holds the product in that mode and its available stock is below the product reorder point. Hubs outside a zone are listed separately. Every number is folded from the ledger and mode-scoped.
+- FR-FUL-26 (I1): A hub's stock read exposes its recent ledger movements, newest first, with type, quantity, product, storage area and batch; the read never changes stock and never crosses organizations.
+- FR-FUL-27 (I2, ADR 0026): A stock transfer moves one product between two hubs along the hierarchy edges only: major ↔ major across zones, major ↔ own-zone minor or its own satellite, minor or satellite → its own or parent major. A route that needs several edges is planned as an ordered hop chain and created one hop at a time; the same hub or a hub outside the hierarchy is refused.
+- FR-FUL-28 (I2, ADR 0026): The first hop leaves the source at creation: `transfer_out` is written from the source's FEFO batches and one `transfer` shipment leg per vehicle load is created in one transaction, so `available` never goes negative even under concurrent transfers. Each receiving hub must be attached to a storage area; pooled capacity is checked at receipt (`ZONE_CAPACITY_EXCEEDED`); a transfer is completed only by the receive gate, a split hop releases the next hop only after its last part, and a second receipt is refused. Every read, write and movement is mode-scoped, so simulation transfers never touch live stock or the live overview.
+- FR-FUL-29 (I2, ADR 0026): A stock transfer leg appears on the Shipments map and list with its transfer reference, and the generic status route cannot complete or cancel it. The Stock tab offers Send transfer from a replenishment suggestion with product, hubs and quantity pre-filled, or New transfer for a manual move; it lists the transfers touching the selected hub and receives each open leg part by part.
 
 ### Network zones and the hub hierarchy (ADR 0020)
 
@@ -62,7 +67,7 @@ IDs are stable references for issues and tests.
 - FR-NET-04: A minor hub belongs to exactly one zone; a hub can belong to at most one zone.
 - FR-NET-05: A satellite hub has no zone of its own and reports to exactly one major hub; a satellite cannot parent another hub.
 - FR-NET-06: A zone's only major cannot be moved or demoted while the zone still has minor or satellite hubs.
-- FR-NET-07: Allocation does not let a minor or satellite serve a destination outside its configured coverage radius; a major remains eligible across zones.
+- FR-NET-07: A minor or satellite delivers only inside its configured coverage radius; a major remains eligible across zones. A minor or satellite outside that radius may still source the stock when its zone major (or a satellite's parent major) can receive a transfer — the reason says `outside coverage, routed through <major>` — and the last mile comes from a hub that covers the destination (N8).
 - FR-NET-08: The network read returns each zone's major, minors, satellites and every unassigned hub, plus an estimated area from the extent.
 - FR-NET-09: The application never creates hubs automatically; the coverage/hub-count estimate is advisory.
 
@@ -90,6 +95,10 @@ IDs are stable references for issues and tests.
 - FR-JRN-08: A hub receives a transfer only into a storage area attached to it; planning refuses a route that would require inventing one, and the plan records every hop before any leg exists.
 - FR-JRN-13: A hub-to-hub transfer can be received from the Shipments detail panel as well as from the order journey; both call the same receive gate, and the panel reports whether the hop is complete or parts are still in transit.
 - FR-JRN-14: The order queue and the order detail name each hub with its geographic network zone through one shared mapping, so staff read a cross-zone order the same way in bulk and in a single order; a storage zone never supplies that name, and a leg without a destination hub reads `→ customer`. The queue line reads the open leg, so it states where the order is now, not only where it started; when the network read fails the queue still names the hubs and says the zones are missing.
+- FR-JRN-15: `GET /orders/:id/route-plan` returns the planned hop chain of the order's
+  active allocations from the same planner dispatch uses, with each hop's hub, zone, role,
+  kind and status (`planned|active|received|delivered`). It is a read: it creates no plan
+  row and no leg, and it is available before dispatch.
 - FR-JRN-09: Each leg carries its plan position (`hopIndex`/`hopCount`) and the zone name of the hubs it touches, so a cross-zone hand-off is documented on the order itself; `eta` falls back to the open transfer leg's promise (`basis: 'transfer'`) instead of reporting no ETA while a leg has one.
 
 ### Requests and decisions (straight-through processing)
@@ -184,3 +193,67 @@ These are engineering targets for test environments, not production SLAs:
 - Load tests report throughput, p50/p95/p99 latency, error rate and environment details.
 
 Numeric throughput/latency targets must be agreed after a baseline test on the actual free/paid deployment profile.
+
+## Customer portal and order acceptance (ADR 0023)
+
+- FR-CUS-01: A customer account is organization-owned and code-unique; it holds a name,
+  contacts and an optional default delivery destination, and grants no permission alone.
+- FR-CUS-02: A portal user is a membership with role `customer` and one
+  `customerAccountId`. It holds `order.place` and `portal.read` only, and every portal
+  read is filtered by that account on the server.
+- FR-CUS-03: A portal order is created `pending` with `placedVia: 'portal'`; an operator
+  places orders `accepted`. Accept runs the allocation; decline needs a reason and
+  cancels the request. A second decision is a conflict, not a silent success.
+- FR-CUS-04: One sourcing rule answers the preview and the allocation. The preview writes
+  nothing, names its basis (`coverage` or `nearestMajor`), and returns no promise when it
+  cannot cover every line.
+- FR-CUS-05: A portal response never contains a hub name, storage area, batch id, raw
+  stock quantity or internal error code. Availability is a band; the promise is an
+  estimate; another customer's order id is 404.
+- FR-CUS-07: One cart per customer account holds item, quantity and the product's unit.
+  A save replaces every line atomically and increments a version; a save carrying an older
+  version changes nothing and returns the current cart, so two open tabs cannot lose an
+  edit.
+- FR-CUS-08: Checkout reads the stored cart, never the browser's copy, and clears it after
+  the order is created. Every cart save and every order from a cart is audit logged with
+  the version it consumed.
+- FR-CUS-09: There is no payment step: a placed portal order is confirmed at placement.
+  Refund and exchange are out of scope for this release.
+- FR-CUS-10: A customer can cancel an order that has not left a hub (C8). The reason is
+  required and audited, reserved units are released through the same cancel the tower
+  uses, and a dispatched order answers `409 ORDER_ALREADY_SHIPPED` with a plain sentence.
+  Another customer's order is `404`, never `403`. The reason is a code from a fixed list
+  (`ordered_mistake`, `wrong_items`, `no_longer_needed`, `duplicate`, `other`) plus an
+  optional note, stored on the order as `cancellation { reasonCode, note, by, at }` (C14),
+  so the tower reads it without the audit log. The portal shows it in the order timeline
+  and says before and after the cancel that the held stock is released and nothing is
+  charged.
+- FR-CUS-11: A customer account keeps a saved list of delivery sites (label, point,
+  contact, one default). The portal lists them without a point, prices the catalogue and the
+  preview for the chosen site by `addressId` (never a point from the browser), and checkout
+  copies the chosen site onto the order as `customerAddressId` and
+  `deliveryAddress { label, point }`. A foreign site id is `404 ADDRESS_NOT_FOUND`; an empty
+  list falls back to the account destination, and a raw `destination` in a portal preview is
+  `400 ADDRESS_SELECTION_REQUIRED`. The default site and the account destination are kept
+  equal, so the tower reads the same address the customer chose.
+- FR-CUS-12: A customer can fill the cart again from a past order. The cart is rebuilt
+  from the order's product ids at the version the portal last read; an item the catalogue
+  no longer lists is left out and named in the notice, and nothing is placed without a
+  second confirmation. The site of the past order is kept when it is still saved.
+- FR-CUS-13: Every order has a customer-facing `orderNumber` (`ORD-<YYYY>-<6 digits>`),
+  unique per organization and never reused. It is shown on the portal order list, the
+  detail, the confirmation and the cancel and reorder notices, and the tower shows it next
+  to the operator reference. The internal id stays out of the customer's view. The number
+  is indexed for a later search.
+- FR-CUS-14: One **Track** view per order states the latest customer stage, what happens
+  next, the estimate and its basis, and a timeline of meaningful milestones only. A delayed
+  order says the next step; a missing estimate says so. An open order refreshes every 30 s
+  while the tab is visible.
+- FR-CUS-15: A customer can open one help thread on an order with a reason and a message,
+  read the team's replies, see whether they were read, and close the thread. The tower reads
+  and answers the same thread in a support queue with unread counts. A foreign order or
+  thread is `404`, and the customer thread never carries a hub, stock figure or internal
+  code.
+- FR-CUS-06: The customer sees one of six stages (received, preparing, in transit, at
+  local hub, out for delivery, delivered) plus a delayed overlay that states the next
+  step. The mapping is derived from the journey, never stored as a second status.

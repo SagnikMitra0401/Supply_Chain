@@ -149,6 +149,11 @@ async function buildPayload({ store, session, user, config }) {
       id: String(organization._id),
       name: organization.name,
       role: membership.role,
+      // ADR 0023: the client renders the portal when the active role is
+      // `customer`. The scope itself is enforced on the server.
+      customerAccountId: membership.customerAccountId
+        ? String(membership.customerAccountId)
+        : null,
     })),
     // Server-derived data-mode rights. The client never sends this; it only
     // reads it to hide simulation controls the server would refuse.

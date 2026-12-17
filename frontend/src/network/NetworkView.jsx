@@ -5,6 +5,7 @@ import {
   createNetworkZone,
   errorMessage,
   listNetwork,
+  updateNetworkZone,
 } from '../api/client.js';
 import MapView from '../map/MapView.jsx';
 import { distanceKm } from '../map/createDraft.js';
@@ -38,6 +39,9 @@ export default function NetworkView({ canWrite }) {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [picking, setPicking] = useState(false);
+  // N7a: a boundary is drawn on the map from this tab. Empty id means no draw.
+  const [boundaryZoneId, setBoundaryZoneId] = useState('');
+  const [boundaryPoints, setBoundaryPoints] = useState([]);
 
   const refresh = useCallback(async () => {
     const response = await listNetwork();
@@ -93,6 +97,8 @@ export default function NetworkView({ canWrite }) {
           id: zone.id,
           name: zone.name,
           maxDeliveryRadiusKm: zone.maxDeliveryRadiusKm ?? null,
+          // N7a: the map draws the written boundary when the zone has one.
+          boundary: zone.boundary ?? null,
           major:
             Array.isArray(coordinates) && coordinates.length === 2
               ? { point: [coordinates[0], coordinates[1]] }
@@ -104,6 +110,8 @@ export default function NetworkView({ canWrite }) {
 
   const majors = allHubs.filter((hub) => hub.effectiveRole === 'major');
   const selectedHub = allHubs.find((hub) => hub.id === assign.hubId) ?? null;
+  const boundaryZone =
+    (overview.zones ?? []).find((zone) => zone.id === boundaryZoneId) ?? null;
 
   const selectHub = (hubId) => {
     const hub = allHubs.find((candidate) => candidate.id === hubId);
@@ -242,12 +250,52 @@ export default function NetworkView({ canWrite }) {
     (assign.role === 'satellite' ? Boolean(assign.parentHubId) : Boolean(assign.networkZoneId));
 
   const handleMapPick = (latlng) => {
+    // A boundary needs many clicks, so the draw mode stays on until it is saved.
+    if (boundaryZoneId) {
+      setBoundaryPoints((previous) => [...previous, [latlng.lng, latlng.lat]]);
+      return;
+    }
     setHubForm((previous) => ({
       ...previous,
       lat: latlng.lat.toFixed(5),
       lng: latlng.lng.toFixed(5),
     }));
     setPicking(false);
+  };
+
+  const startBoundary = (zone) => {
+    setPicking(false);
+    setBoundaryZoneId(zone.id);
+    setBoundaryPoints([]);
+    setError(null);
+    setNotice(null);
+  };
+
+  const cancelBoundary = () => {
+    setBoundaryZoneId('');
+    setBoundaryPoints([]);
+  };
+
+  const saveBoundary = async () => {
+    if (!boundaryZone || boundaryPoints.length < 3) return;
+    // The ring closes itself: the first corner is repeated as the last position.
+    const ring = [...boundaryPoints, boundaryPoints[0]];
+    const ok = await run(
+      () =>
+        updateNetworkZone(boundaryZone.id, {
+          boundary: { type: 'Polygon', coordinates: [ring] },
+        }),
+      `Boundary saved for ${boundaryZone.name}.`,
+    );
+    if (ok) cancelBoundary();
+  };
+
+  const clearBoundary = async (zone) => {
+    await run(
+      () => updateNetworkZone(zone.id, { boundary: null }),
+      `${zone.name} boundary cleared. The nearest major decides its destinations again.`,
+    );
+    if (boundaryZoneId === zone.id) cancelBoundary();
   };
 
   return (
@@ -358,7 +406,12 @@ export default function NetworkView({ canWrite }) {
                   type="button"
                   className="btn btn--ghost btn--sm"
                   aria-pressed={picking}
-                  onClick={() => setPicking((previous) => !previous)}
+                  onClick={() =>
+                    setPicking((previous) => {
+                      if (!previous) cancelBoundary();
+                      return !previous;
+                    })
+                  }
                 >
                   {picking ? 'Picking… click the map' : 'Pick on map'}
                 </button>
@@ -384,12 +437,15 @@ export default function NetworkView({ canWrite }) {
             selectedId={null}
             onSelect={() => {}}
             draft={{ active: false }}
-            pickMode={picking}
-            pickLabel="new hub position"
+            pickMode={picking || Boolean(boundaryZoneId)}
+            pickLabel={
+              boundaryZoneId ? `boundary corner for ${boundaryZone?.name ?? 'the zone'}` : 'new hub position'
+            }
             onMapPick={handleMapPick}
             onViewportChange={() => {}}
             networkZones={mapZones}
             networkDraft={networkDraft}
+            boundaryDraft={boundaryPoints}
           />
         </div>
 
@@ -552,6 +608,11 @@ export default function NetworkView({ canWrite }) {
                         ? ` · about ${estimate} hubs at a 25 km coverage radius`
                         : ''}
                     </p>
+                    <p className="fulfillment__muted">
+                      {zone.hasBoundary
+                        ? 'Destination zone set by its boundary.'
+                        : 'No boundary yet — the nearest major decides the destination zone.'}
+                    </p>
                   </div>
                   <span className={zone.major ? 'chip chip--allocated' : 'chip chip--placed'}>
                     {zone.major ? 'major set' : 'needs major'}
@@ -582,6 +643,63 @@ export default function NetworkView({ canWrite }) {
                     ))
                   )}
                 </div>
+
+                {canWrite ? (
+                  <div className="fulfillment__line">
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => startBoundary(zone)}
+                      disabled={busy}
+                    >
+                      {zone.hasBoundary ? 'Redraw boundary' : 'Set boundary'}
+                    </button>
+                    {zone.hasBoundary ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => clearBoundary(zone)}
+                        disabled={busy}
+                      >
+                        Clear boundary
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {boundaryZoneId === zone.id ? (
+                  <div className="network__boundary" role="group" aria-label="Zone boundary">
+                    <p className="fulfillment__muted">
+                      Click the map to add corners. {boundaryPoints.length} of at least 3 added.
+                    </p>
+                    <div className="fulfillment__line">
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={saveBoundary}
+                        disabled={busy || boundaryPoints.length < 3}
+                      >
+                        Save boundary
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => setBoundaryPoints((previous) => previous.slice(0, -1))}
+                        disabled={busy || boundaryPoints.length === 0}
+                      >
+                        Undo corner
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        onClick={cancelBoundary}
+                        disabled={busy}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
 
                 <div className="network__tier">
                   <span className="network__tier-label">Satellites</span>

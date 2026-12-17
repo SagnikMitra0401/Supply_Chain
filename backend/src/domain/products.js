@@ -1,6 +1,15 @@
 import { ValidationError, parseEnum, parseOptionalId, parseText } from './validation.js';
 
-export const PRODUCT_UNITS = Object.freeze(['each', 'kg', 'litre', 'case']);
+// C7: the unit is the measure a cart line is sold in. A quantity is always a
+// whole number of these units, so weight and length stay countable for the ledger.
+export const PRODUCT_UNITS = Object.freeze([
+  'each',
+  'kg',
+  'litre',
+  'case',
+  'metre',
+  'square_metre',
+]);
 export const PRODUCT_STATUSES = Object.freeze(['active', 'inactive']);
 export const DEFAULT_SHELF_LIFE_BUFFER = 0.2;
 
@@ -21,6 +30,9 @@ export function validateProductInput(input = {}) {
     defaultZoneId: parseOptionalId(input.defaultZoneId, 'defaultZoneId'),
     shelfLifeDays: parseShelfLifeDays(input.shelfLifeDays),
     shelfLifeBufferRatio: parseBufferRatio(input.shelfLifeBufferRatio),
+    // N7b: the initial low-stock policy. Null means the product never asks for
+    // replenishment. ADR 0013's per-hub point can layer on top later.
+    reorderPointUnits: parseReorderPoint(input.reorderPointUnits),
     serialised: parseBoolean(input.serialised, false),
     status: parseOptionalStatus(input.status),
   };
@@ -71,6 +83,15 @@ function parseBoolean(value, fallback) {
     throw new ValidationError('serialised must be true or false.');
   }
   return value;
+}
+
+function parseReorderPoint(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const number = typeof value === 'string' ? Number(value) : value;
+  if (!Number.isInteger(number) || number <= 0) {
+    throw new ValidationError('reorderPointUnits must be a positive integer or null.');
+  }
+  return number;
 }
 
 function parseOptionalStatus(value) {

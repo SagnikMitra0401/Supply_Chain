@@ -217,11 +217,49 @@ areas** tab is the pooled-capacity area of ADR 0019 (renamed from "Zones" by N6)
   selects it for placement and prefills the zone when the organization has exactly one.
 - Zone creation still takes a name and an optional delivery extent; its extent circle
   appears once the zone has its major.
+- A zone with a written boundary (N7a) is drawn as a solid outline instead of the dashed
+  extent circle, because the polygon is the fact and the radius is an estimate. Overlapping
+  boundaries are refused by the API, so the map never shows one destination in two zones.
+- The Network tab writes a boundary without leaving the page: choose **Set boundary** on a
+  zone card, click the map to add corners (the draft ring and its corners are drawn), then
+  **Save boundary**. **Undo corner**, **Cancel**, **Redraw boundary** and **Clear boundary**
+  are beside it. A zone needs at least three corners; the first corner closes the ring.
+- The order detail names the rule behind the destination zone: `from the zone boundary` or
+  `nearest major hub` (the fallback when no boundary covers the destination).
 - The placement panel states the distance from the chosen zone's major and whether it is
-  inside or outside the zone extent. This is information, not validation: polygon
-  containment and refusal are slice N7.
+  inside or outside the zone extent. This is information, not validation: the boundary
+  decides the destination zone, not whether a hub may be placed.
 - The hierarchy cards list major, minor and satellite hubs with their coverage, the
   zone's extent and estimated area, and a hub-count estimate at a 25 km coverage radius.
   Unassigned (legacy) hubs are listed so an operator can place them.
 - Refusals are shown inline with the API's named code. Placement remains the only way a
   hub enters the hierarchy; the view never guesses a role.
+
+## 9. Customer portal (ADR 0023)
+
+The portal is a second shell over the same order queue, for a reader who is not an
+operator. It has three areas and no map-first rule:
+
+- **New order** — the catalogue, one editable cart, the account's saved destination, the
+  customer's own reference, and one explicit **Check delivery** step. Each cart row shows
+  the item, its measure (the product's unit), the quantity and a remove control. The cart
+  is saved as a whole; while it has unsaved edits, **Place order** stays disabled and the
+  note says why. Check delivery shows covered or not and an estimate; Place order also
+  needs every line covered. The customer never picks a hub, and there is no payment step:
+  a placed order is confirmed.
+- **Orders** — the account's orders only, newest first, each with its stage and estimate.
+  Opening one shows the promise, a six-step progress bar, the contents, one row per
+  shipment with its carrier and estimate, and a chronological history.
+- **Account** — customer name, code, saved address and contacts. Address changes are not
+  self-service; the copy says to contact the account manager.
+
+What the portal never shows: hub names, storage areas, batch ids, raw stock quantities,
+internal status keys, error codes, or another customer's order. A failed cross-account
+read is a not-found answer, so an id probe learns nothing.
+
+Operator side: the Orders workspace gains `Incoming` (count in the label), `All orders`
+and `Customers` sub-tabs. A pending portal order states who placed it, offers **Accept
+order** (which runs allocation) and **Decline order** (disabled until a reason is typed).
+
+Network is one workspace with `Network`, `Stock` and `Storage areas` sub-tabs, so the
+geometry and the stock of the same facility sit one click apart.

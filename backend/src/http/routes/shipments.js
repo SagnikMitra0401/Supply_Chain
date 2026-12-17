@@ -12,6 +12,7 @@ import { assertModeAllowed } from '../../domain/simulationPolicy.js';
 import { parseOptionalText, parseRequiredId, parseText } from '../../domain/validation.js';
 import { createOrderStore } from '../../store/orders.js';
 import { createShipmentStore } from '../../store/shipments.js';
+import { createStockTransferStore } from '../../store/stockTransfers.js';
 import { activeOrganizationId } from '../activeOrganization.js';
 import { toAuditLogResource } from '../resources/auditLogs.js';
 import { toShipmentResource } from '../resources/shipments.js';
@@ -23,6 +24,7 @@ export function createShipmentsRouter({ config, db, rateLimit }) {
   const authStore = createAuthStore(db);
   const shipments = createShipmentStore(db);
   const orders = createOrderStore(db);
+  const stockTransfers = createStockTransferStore(db);
   const { loadSession, requirePermission } = createSessionMiddleware({
     store: authStore,
     config,
@@ -239,15 +241,43 @@ export function createShipmentsRouter({ config, db, rateLimit }) {
     },
   );
 
-  // ADR 0022 / workstream N5: the receive gate. A hub-to-hub transfer is
+  // ADR 0022 / workstream N5 / I2: the receive gate. A hub-to-hub transfer is
   // booked in here, which releases the next planned leg (another transfer or
   // the customer delivery). Receiving twice is refused, never repeated.
+  // The shipment's source decides which chain it belongs to: an order leg
+  // releases the next order hop, a stock transfer leg releases the next stock
+  // transfer hop.
   router.post(
     '/:shipmentId/receive',
     requirePermission(PERMISSIONS.SHIPMENT_UPDATE),
     requireCsrf(config),
     async (req, res) => {
       const organizationId = activeOrganizationId(req);
+      const shipment = await shipments.findById({
+        organizationId,
+        shipmentId: req.params.shipmentId,
+      });
+      if (!shipment) {
+        throw new HttpError(404, 'SHIPMENT_NOT_FOUND', 'Shipment was not found.');
+      }
+
+      if (shipment.stockTransferId) {
+        const received = await stockTransfers.receive({
+          organizationId,
+          shipmentId: shipment._id,
+          actorId: req.auth.user._id,
+          correlationId: req.requestId,
+        });
+        res.json({
+          shipment: toShipmentResource(received.shipment),
+          orderId: null,
+          stockTransferId: received.stockTransferId,
+          hopComplete: received.hopComplete,
+          remainingParts: received.remainingParts,
+        });
+        return;
+      }
+
       const received = await orders.receiveTransfer({
         organizationId,
         shipmentId: req.params.shipmentId,

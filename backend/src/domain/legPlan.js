@@ -1,4 +1,5 @@
 import { distanceKm } from './allocation.js';
+import { pointInRing } from './geo.js';
 import { hubCanServe, hubRole } from './network.js';
 
 // ADR 0020 §4 + ADR 0022: an order is served by an ordered chain of hubs. This
@@ -25,6 +26,9 @@ export function planOrderLegs({
   allocations = [],
   hubs = [],
   storageZoneByHub = new Map(),
+  // N7a: zones carry the optional boundary polygon. The nearest-major rule
+  // stays as the fallback, and `zoneBasis` says which rule decided.
+  zones = [],
 }) {
   if (!destination?.point) return { ok: false, reason: 'HUB_LOCATION_MISSING' };
 
@@ -40,24 +44,20 @@ export function planOrderLegs({
 
   const zoneOf = (hub) => zoneOfHub(hub, hubById);
   const distanceTo = (hub) => distanceKm(hub.location, destination.point);
-  // The destination zone is the zone whose major is nearest the destination
-  // (ADR 0020 §6); polygons are slice N7.
-  let destinationZoneId = null;
-  let nearestMajorKm = Number.POSITIVE_INFINITY;
-  for (const [zoneId, major] of majorByZone) {
-    if (!major?.location) continue;
-    const distance = distanceTo(major);
-    if (distance < nearestMajorKm) {
-      nearestMajorKm = distance;
-      destinationZoneId = zoneId;
-    }
-  }
+  // ADR 0020 §6: a zone boundary decides the destination zone; without one the
+  // zone whose major is nearest stays the fallback.
+  const { zoneId: destinationZoneId, basis: zoneBasis } = resolveDestinationZone({
+    destination,
+    majorByZone,
+    zones,
+  });
 
   const context = {
     hubs,
     hubById,
     majorByZone,
     destinationZoneId,
+    zoneBasis,
     zoneOf,
     distanceTo,
     storageZoneByHub,
@@ -90,7 +90,7 @@ export function planOrderLegs({
     }
   }
 
-  return { ok: true, destinationZoneId, plans };
+  return { ok: true, destinationZoneId, zoneBasis, plans };
 }
 
 function hubChain({
@@ -181,6 +181,34 @@ function chooseServingHub({ hubs, zoneId, zoneOf, distanceTo, storageZoneByHub }
     (left, right) => distanceTo(left) - distanceTo(right),
   );
   return ranked[0];
+}
+
+// A boundary zone only decides when it has a major hub: a polygon without a
+// major cannot plan a chain any better than the nearest-major fallback.
+export function resolveDestinationZone({ destination, majorByZone = new Map(), zones = [] }) {
+  const point = destination?.point;
+  if (!point) return { zoneId: null, basis: null };
+
+  for (const zone of zones) {
+    const ring = zone?.boundary?.coordinates?.[0];
+    if (!ring || !zone._id) continue;
+    if (!majorByZone.has(String(zone._id))) continue;
+    if (pointInRing(point, ring)) {
+      return { zoneId: String(zone._id), basis: 'boundary' };
+    }
+  }
+
+  let zoneId = null;
+  let nearestKm = Number.POSITIVE_INFINITY;
+  for (const [id, major] of majorByZone) {
+    if (!major?.location) continue;
+    const distance = distanceKm(major.location, point);
+    if (distance < nearestKm) {
+      nearestKm = distance;
+      zoneId = id;
+    }
+  }
+  return { zoneId, basis: zoneId ? 'nearestMajor' : null };
 }
 
 export function zoneOfHub(hub, hubById, depth = 0) {

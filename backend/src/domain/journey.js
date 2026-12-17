@@ -18,6 +18,7 @@ export function buildJourney({
   shipments = [],
   hubById = new Map(),
   zone = null,
+  zoneBasis = null,
   zoneNameById = new Map(),
   planByShipment = new Map(),
 }) {
@@ -112,6 +113,9 @@ export function buildJourney({
       };
     }),
     route: {
+      // N7a: 'boundary' when a polygon decided the zone, 'nearestMajor' when the
+      // fallback did, null when no zone has a major.
+      zoneBasis,
       sources: uniqueHubs(
         activeAllocations.map((allocation) => hubById.get(String(allocation.hubId))),
         zoneNameById,

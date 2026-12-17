@@ -1,12 +1,15 @@
-// Drops leftover `*_test` databases before a suite run.
+// Empties leftover `*_test` databases before a suite run.
 //
-// The Atlas tier caps a cluster at 500 collections. A test database creates one
-// collection per store (about 20), so twelve parallel test files plus leftovers
-// from an aborted run reach that cap and a late test fails while setting up its
-// indexes. Starting each run from zero keeps the suite under the cap.
+// The Atlas tier caps a cluster at 500 collections. The suite uses one shared
+// test database, but an aborted run before that change, or a manual experiment,
+// can leave databases behind that still count against the cap. Starting each
+// run from zero keeps the suite under it.
 //
 // Only `_test` databases are touched. The dev database (MONGODB_URI's own
 // database) never ends in `_test`, so it cannot match.
+//
+// Collections are dropped one by one, not the database: a hosted cluster may
+// allow collection work but not `dropDatabase`.
 import { MongoClient } from 'mongodb';
 
 const uri = process.env.MONGODB_URI;
@@ -25,8 +28,12 @@ try {
   const stale = databases.map((row) => row.name).filter((name) => name.endsWith('_test'));
 
   for (const name of stale) {
-    if (!name.endsWith('_test')) throw new Error(`refusing to drop ${name}`);
-    await client.db(name).dropDatabase();
+    if (!name.endsWith('_test')) throw new Error(`refusing to empty ${name}`);
+    const db = client.db(name);
+    const collections = await db.listCollections({}, { nameOnly: true }).toArray();
+    for (const collection of collections) {
+      await db.collection(collection.name).drop();
+    }
   }
 
   console.log(`Cleaned ${stale.length} leftover test database(s).`);

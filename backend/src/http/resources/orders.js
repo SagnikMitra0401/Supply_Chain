@@ -1,3 +1,5 @@
+import { cancellationLabel } from '../../domain/cancellation.js';
+
 function isoOrNull(value) {
   if (!value) return null;
   const date = new Date(value);
@@ -5,9 +7,34 @@ function isoOrNull(value) {
 }
 
 
+// N8: the planned hub chain, read-only. Hops stay in plan order and name each
+// hub with its geographic zone, so a cross-zone hand-off is readable.
+export function toRoutePlanResource(plan) {
+  return {
+    orderId: plan.orderId,
+    zoneBasis: plan.zoneBasis ?? null,
+    reason: plan.reason ?? null,
+    message: plan.message ?? null,
+    hops: (plan.hops ?? []).map((hop) => ({
+      sequence: hop.sequence,
+      hopIndex: hop.hopIndex,
+      hopCount: hop.hopCount,
+      kind: hop.kind,
+      quantity: hop.quantity,
+      productId: String(hop.productId),
+      allocationId: String(hop.allocationId),
+      fromHub: hop.fromHub,
+      toHub: hop.toHub,
+      status: hop.status,
+    })),
+  };
+}
+
 export function toOrderResource(order) {
   return {
     id: String(order._id),
+    // C11: the customer-facing number, next to the operator reference.
+    orderNumber: order.orderNumber ?? null,
     reference: order.reference,
     destination: {
       point: order.destination?.point ?? null,
@@ -22,6 +49,33 @@ export function toOrderResource(order) {
       ? String(order.transportServiceId)
       : null,
     progress: order.progress ?? null,
+    // ADR 0023: who placed the order and whether a planner has accepted it.
+    customerAccountId: order.customerAccountId ? String(order.customerAccountId) : null,
+    // C9: the saved site the order was placed for, copied at placement.
+    customerAddressId: order.customerAddressId ? String(order.customerAddressId) : null,
+    deliveryAddress: order.deliveryAddress
+      ? { label: order.deliveryAddress.label ?? null }
+      : null,
+    customerReference: order.customerReference ?? null,
+    placedVia: order.placedVia ?? 'operator',
+    // C14: why an order stopped, readable without the audit log.
+    cancellation: order.cancellation
+      ? {
+          reasonCode: order.cancellation.reasonCode ?? null,
+          reasonLabel: cancellationLabel(order.cancellation.reasonCode),
+          note: order.cancellation.note ?? null,
+          by: order.cancellation.by ? String(order.cancellation.by) : null,
+          at: isoOrNull(order.cancellation.at),
+        }
+      : null,
+    acceptance: order.acceptance
+      ? {
+          state: order.acceptance.state,
+          at: isoOrNull(order.acceptance.at),
+          by: order.acceptance.by ? String(order.acceptance.by) : null,
+          reason: order.acceptance.reason ?? null,
+        }
+      : { state: 'accepted', at: null, by: null, reason: null },
     lines: (order.lines ?? []).map((line) => ({
       id: String(line._id),
       productId: String(line.productId),

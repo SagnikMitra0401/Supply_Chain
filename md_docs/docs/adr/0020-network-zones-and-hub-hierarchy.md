@@ -79,9 +79,14 @@ replenishment and older readers keep working during the transition.
 - **Satellite ↔ parent major only.**
 - **Consumer delivery** comes from the hub that holds the stock. A major may deliver
   anywhere in its zone; a minor or satellite only inside its coverage radius.
-- **Cross-zone demand** is met from a major: allocation only lets a major serve a
-  destination outside its own zone. The transfer legs that physically move the stock
-  to the destination zone are slice N5.
+- **Cross-zone demand** is met from a major. Since N8 a minor or satellite that does
+  not cover the destination may still be the *source*: its stock leaves through its own
+  zone major (or its parent major), which must be able to receive a transfer. The last
+  mile then comes from a hub that covers the destination. The allocation reason says
+  `outside coverage, routed through <major>`, and the plan read shows the chain before
+  dispatch. This keeps "a minor serves only inside its coverage" true for delivery while
+  letting stock that exists nowhere else be sold. The transfer legs that physically move
+  the stock to the destination zone are slice N5.
 
 ### 5. Coverage and hub count
 
@@ -96,9 +101,15 @@ eligible so existing organizations are not stranded, and the UI marks it unassig
 
 ### 6. Zone resolution for an order
 
-The journey read model reports the destination zone as the zone whose major is
-nearest the destination point. Once boundaries exist (slice N7) polygon containment
-replaces this nearest-major rule without changing the API shape.
+A zone may carry an optional GeoJSON `Polygon` boundary (`networkZones.boundary`, one
+closed ring, no holes). When a boundary exists **and the zone has a major**, the
+destination zone is the zone whose ring contains the destination point; a point exactly
+on the ring counts as inside. Two boundaries in one organization may not overlap, share
+an edge or touch, because a destination on the overlap would have two zones; the write
+is refused with `ZONE_BOUNDARY_OVERLAP`. Without a boundary the nearest-major rule stays
+as the fallback, and the plan and journey report `zoneBasis: 'boundary' |
+'nearestMajor'` so the rule used is visible. A polygon narrows the destination zone; it
+does not replace the hub coverage radius check.
 
 ## Consequences
 

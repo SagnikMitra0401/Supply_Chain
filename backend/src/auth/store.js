@@ -45,15 +45,31 @@ export function createAuthStore(db) {
       return { ...document, _id: insertedId };
     },
 
-    async createMembership({ organizationId, userId, role, status = 'active' }) {
+    async createMembership({
+      organizationId,
+      userId,
+      role,
+      status = 'active',
+      customerAccountId = null,
+    }) {
       const now = new Date();
       const organization = toObjectId(organizationId);
       const user = toObjectId(userId);
       if (!organization || !user)
         throw new Error('Membership requires a valid user and organization.');
+      // ADR 0023: a customer membership names the one account it may read. It is
+      // stored on the membership, never sent by the client.
       await memberships.updateOne(
         { organizationId: organization, userId: user },
-        { $set: { role, status, updatedAt: now }, $setOnInsert: { createdAt: now } },
+        {
+          $set: {
+            role,
+            status,
+            customerAccountId: customerAccountId ? toObjectId(customerAccountId) : null,
+            updatedAt: now,
+          },
+          $setOnInsert: { createdAt: now },
+        },
         { upsert: true },
       );
       return memberships.findOne({ organizationId: organization, userId: user });

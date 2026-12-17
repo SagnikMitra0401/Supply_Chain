@@ -95,7 +95,16 @@ const NETWORK = {
       units: 10,
     },
   ],
-  coverage: { hubsWithoutZone: 1, zonesWithoutMajor: 1 },
+  satellites: [
+    {
+      satelliteHubId: 'sat-1',
+      satelliteHubName: 'Goa Satellite',
+      parentHubName: 'Pune Major',
+      exceptionCount: 2,
+      delayedCount: 1,
+    },
+  ],
+  coverage: { hubsWithoutZone: 1, zonesWithoutMajor: 1, hubsWithoutParent: 1 },
 };
 
 describe('network chart', () => {
@@ -111,7 +120,41 @@ describe('network chart', () => {
     expect(screen.getByText('10 units')).toBeTruthy();
     expect(screen.getByText(/hub\(s\) without a zone/)).toBeTruthy();
     expect(screen.getByText(/zone\(s\) without a major/)).toBeTruthy();
+    expect(screen.getByText(/satellite\(s\) without a parent/)).toBeTruthy();
     expect(screen.getAllByText(/hubToHubVolumeByPair/).length).toBeGreaterThan(0);
+  });
+
+  it('groups exceptions per satellite and names its parent major', () => {
+    const { container } = renderPanel({
+      overview: OVERVIEW,
+      throughput: THROUGHPUT,
+      network: NETWORK,
+    });
+    fireEvent.click(container.querySelector('.analytics__collapse'));
+
+    expect(screen.getByText('Goa Satellite · parent Pune Major')).toBeTruthy();
+    expect(screen.getByText('exception(s) · 1 delayed')).toBeTruthy();
+    expect(screen.getAllByText(/satelliteExceptionsByHub/).length).toBeGreaterThan(0);
+  });
+
+  it('says when a satellite has no exception in the range', () => {
+    const { container } = renderPanel({
+      overview: OVERVIEW,
+      throughput: THROUGHPUT,
+      network: {
+        ...NETWORK,
+        satellites: [
+          {
+            ...NETWORK.satellites[0],
+            exceptionCount: 0,
+            delayedCount: 0,
+          },
+        ],
+      },
+    });
+    fireEvent.click(container.querySelector('.analytics__collapse'));
+
+    expect(screen.getByText(/No satellite exceptions in this range\./)).toBeTruthy();
   });
 
   it('says when no transfer moved in the range', () => {

@@ -93,6 +93,41 @@ export function destinationZoneLabel(zone) {
   return `${zone.name} · major ${zone.majorHub.name}`;
 }
 
+// N7a: the journey says which rule picked the zone, so the operator never has
+// to guess whether a boundary or the nearest major decided it.
+export function zoneBasisLabel(basis) {
+  if (basis === 'boundary') return 'from the zone boundary';
+  if (basis === 'nearestMajor') return 'nearest major hub';
+  return null;
+}
+
+// N8: the planned chain, in order, as places. Consecutive hops share a hub, so
+// the shared hub is named once; the last hop ends at the customer. Only an
+// operator reads this: the portal never shows a hub name.
+export function routePlanChain(hops = []) {
+  const places = [];
+  for (const hop of hops) {
+    const from = placeLabel(hop.fromHub) ?? 'Unknown hub';
+    if (places[places.length - 1] !== from) places.push(from);
+    if (!hop.toHub) {
+      if (places[places.length - 1] !== 'customer') places.push('customer');
+      continue;
+    }
+    const to = placeLabel(hop.toHub) ?? 'Unknown hub';
+    if (places[places.length - 1] !== to) places.push(to);
+  }
+  return places;
+}
+
+// The hop an operator is waiting on next, in words, with its units and state.
+export function routePlanNextHop(hops = []) {
+  const open = hops.find((hop) => hop.status === 'planned' || hop.status === 'active') ?? null;
+  if (!open) return 'Every hop is complete.';
+  const from = placeLabel(open.fromHub) ?? 'Unknown hub';
+  const to = open.toHub ? (placeLabel(open.toHub) ?? 'Unknown hub') : 'customer';
+  return `${from} → ${to} · ${open.status} · ${open.quantity} units`;
+}
+
 // One leg's route in words: where it starts, where it goes. A delivery leg
 // ends at the customer, so it must not read as a hub name. The journey resource
 // embeds the hubs, the order resource carries only ids, and either can arrive

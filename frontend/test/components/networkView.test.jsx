@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   createHub: vi.fn(),
   createNetworkZone: vi.fn(),
   assignHubNetwork: vi.fn(),
+  updateNetworkZone: vi.fn(),
   errorMessage: (result) =>
     result?.body?.error?.message ?? 'The request could not be completed.',
 }));
@@ -17,7 +18,15 @@ const api = vi.hoisted(() => ({
 vi.mock('../../src/api/client.js', () => api);
 
 vi.mock('../../src/map/MapView.jsx', () => ({
-  default: ({ hubs = [], networkZones = [], networkDraft, pickMode, pickLabel, onMapPick }) => (
+  default: ({
+    hubs = [],
+    networkZones = [],
+    networkDraft,
+    boundaryDraft = [],
+    pickMode,
+    pickLabel,
+    onMapPick,
+  }) => (
     <div aria-label="Network map" role="application">
       <p data-testid="map-hubs">
         {hubs.map((hub) => `${hub.name}:${hub.role ?? 'none'}`).join(',')}
@@ -25,6 +34,10 @@ vi.mock('../../src/map/MapView.jsx', () => ({
       <p data-testid="map-zones">
         {networkZones.map((zone) => `${zone.name}:${zone.maxDeliveryRadiusKm}`).join(',')}
       </p>
+      <p data-testid="map-boundaries">
+        {networkZones.map((zone) => (zone.boundary ? 'outline' : 'extent')).join(',')}
+      </p>
+      <p data-testid="map-boundary-draft">{boundaryDraft.length}</p>
       <p data-testid="map-draft">
         {networkDraft
           ? `${networkDraft.role}:${networkDraft.coverageRadiusKm}`
@@ -97,6 +110,77 @@ describe('network view', () => {
     const hubs = screen.getByTestId('map-hubs').textContent.split(',');
     expect(hubs).toContain('Pune Major:major');
     expect(hubs).toContain('Nashik Minor:minor');
+  });
+
+  it('hands a written boundary to the map instead of the extent circle', async () => {
+    const withBoundary = overview();
+    withBoundary.body.zones[0].boundary = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [73, 19],
+          [74, 19],
+          [74, 21],
+          [73, 21],
+          [73, 19],
+        ],
+      ],
+    };
+    withBoundary.body.zones[0].hasBoundary = true;
+    api.listNetwork.mockResolvedValue(withBoundary);
+
+    render(<NetworkView canWrite />);
+
+    await waitFor(() => expect(screen.getByTestId('map-boundaries').textContent).toBe('outline'));
+    expect(screen.getByText('Destination zone set by its boundary.')).toBeTruthy();
+  });
+
+  it('draws a boundary from map clicks and saves it for the zone', async () => {
+    api.updateNetworkZone.mockResolvedValue({ ok: true, status: 200, body: {} });
+
+    render(<NetworkView canWrite />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Set boundary' })).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set boundary' }));
+    expect(screen.getByTestId('map-pick').textContent).toBe('boundary corner for West');
+
+    const mapPick = screen.getByRole('button', { name: 'Mock pick' });
+    fireEvent.click(mapPick);
+    fireEvent.click(mapPick);
+    fireEvent.click(mapPick);
+
+    await waitFor(() => expect(screen.getByTestId('map-boundary-draft').textContent).toBe('3'));
+    expect(screen.getByText(/3 of at least 3 added/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save boundary' }));
+
+    await waitFor(() => expect(api.updateNetworkZone).toHaveBeenCalled());
+    const [zoneId, patch] = api.updateNetworkZone.mock.calls[0];
+    expect(zoneId).toBe('zone-1');
+    const ring = patch.boundary.coordinates[0];
+    expect(patch.boundary.type).toBe('Polygon');
+    expect(ring).toHaveLength(4);
+    expect(ring[0]).toEqual(ring[3]);
+    expect(ring[0]).toEqual([73.85, 18.5]);
+    // Saving leaves draw mode, so the next map click is a hub position again.
+    await waitFor(() => expect(screen.getByTestId('map-pick').textContent).toBe('off'));
+  });
+
+  it('clears a written boundary and brings the nearest major back', async () => {
+    const bounded = overview();
+    bounded.body.zones[0].boundary = {
+      type: 'Polygon',
+      coordinates: [[[73, 19], [74, 19], [74, 21], [73, 21], [73, 19]]],
+    };
+    bounded.body.zones[0].hasBoundary = true;
+    api.listNetwork.mockResolvedValue(bounded);
+    api.updateNetworkZone.mockResolvedValue({ ok: true, status: 200, body: {} });
+
+    render(<NetworkView canWrite />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Clear boundary' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Clear boundary' }));
+
+    await waitFor(() => expect(api.updateNetworkZone).toHaveBeenCalledWith('zone-1', { boundary: null }));
   });
 
   it('fills the hub coordinates from a map click', async () => {

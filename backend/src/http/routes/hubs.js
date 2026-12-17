@@ -7,10 +7,16 @@ import { createHubStore } from '../../store/hubs.js';
 import { createStorageAreaStore } from '../../store/storageAreas.js';
 import { createNetworkStore } from '../../store/network.js';
 import { createStockStore } from '../../store/stock.js';
+import { createStockOverviewStore } from '../../store/stockOverview.js';
 import { parseMode } from '../../domain/inventory.js';
+import { assertModeAllowed } from '../../domain/simulationPolicy.js';
 import { activeOrganizationId } from '../activeOrganization.js';
 import { toHubResource } from '../resources/hubs.js';
-import { toStockLevelResource, toBatchResource } from '../resources/stock.js';
+import {
+  toBatchResource,
+  toStockLevelResource,
+  toStockMovementResource,
+} from '../resources/stock.js';
 import { toStorageAreaListResponse } from '../resources/storageAreas.js';
 
 export function createHubsRouter({ config, db, rateLimit }) {
@@ -19,6 +25,7 @@ export function createHubsRouter({ config, db, rateLimit }) {
   const store = createStorageAreaStore(db);
   const network = createNetworkStore(db);
   const stock = createStockStore(db);
+  const stockOverview = createStockOverviewStore(db);
   const { loadSession, requirePermission } = createSessionMiddleware({
     store: authStore,
     config,
@@ -100,6 +107,26 @@ export function createHubsRouter({ config, db, rateLimit }) {
       mode,
     });
     res.json({ batches: rows.map(toBatchResource) });
+  });
+
+  // I1: the ledger behind a hub's stock, newest first. A read only.
+  router.get('/:hubId/movements', requirePermission(PERMISSIONS.SHIPMENT_READ), async (req, res) => {
+    const organizationId = activeOrganizationId(req);
+    const mode = parseMode(req.query.mode);
+    assertModeAllowed({ mode, config });
+    const result = await stockOverview.recentMovements({
+      organizationId,
+      hubId: req.params.hubId,
+      mode,
+      limit: req.query.limit,
+    });
+    res.json({
+      hubId: result.hubId,
+      hubName: result.hubName,
+      mode,
+      total: result.total,
+      movements: result.movements.map(toStockMovementResource),
+    });
   });
 
   return router;

@@ -32,7 +32,7 @@ export function validateOrderInput(input = {}) {
     throw new ValidationError('requestedDeliveryFrom must not be after requestedDeliveryTo.');
   }
 
-  const lines = parseLines(input.lines);
+  const lines = parseOrderLines(input.lines);
   const transport = validateOrderTransport(input);
   const mode = input.mode === undefined || input.mode === null || input.mode === ''
     ? 'live'
@@ -48,6 +48,11 @@ export function validateOrderInput(input = {}) {
     lines,
     serviceLevel: transport.serviceLevel,
     transportServiceId: transport.transportServiceId,
+    // ADR 0023: a customer's own purchase-order reference. Optional, and never
+    // used as the organization-unique order reference.
+    customerReference: parseOptionalText(input.customerReference, 'customerReference', {
+      maxLength: 64,
+    }),
   };
 }
 
@@ -62,7 +67,7 @@ export function parseDestination(value) {
   return { point, label };
 }
 
-function parseLines(value) {
+export function parseOrderLines(value) {
   if (!Array.isArray(value) || value.length === 0) {
     throw new ValidationError('lines must contain at least one product line.');
   }

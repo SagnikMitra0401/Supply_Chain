@@ -5,8 +5,11 @@ import {
   networkHubIndex,
   placeLabel,
   queueRoute,
+  routePlanChain,
+  routePlanNextHop,
   routeSources,
   sourcePlaces,
+  zoneBasisLabel,
 } from '../../src/fulfillment/orderRoute.js';
 
 const OVERVIEW = {
@@ -172,5 +175,72 @@ describe('order route labels', () => {
     expect(destinationZoneLabel({ name: 'West', majorHub: { name: 'Pune Major' } })).toBe(
       'West · major Pune Major',
     );
+  });
+
+  it('reads the planned chain once per place and ends at the customer', () => {
+    const hops = [
+      {
+        status: 'planned',
+        quantity: 10,
+        fromHub: { name: 'Coimbatore Minor', zoneName: 'Tamil Nadu' },
+        toHub: { name: 'Chennai Major', zoneName: 'Tamil Nadu' },
+      },
+      {
+        status: 'planned',
+        quantity: 10,
+        fromHub: { name: 'Chennai Major', zoneName: 'Tamil Nadu' },
+        toHub: { name: 'Kolkata Major', zoneName: 'West Bengal' },
+      },
+      {
+        status: 'planned',
+        quantity: 10,
+        fromHub: { name: 'Kolkata Major', zoneName: 'West Bengal' },
+        toHub: { name: 'Durgapur Minor', zoneName: 'West Bengal' },
+      },
+      {
+        status: 'planned',
+        quantity: 10,
+        fromHub: { name: 'Durgapur Minor', zoneName: 'West Bengal' },
+        toHub: null,
+      },
+    ];
+
+    expect(routePlanChain(hops)).toEqual([
+      'Coimbatore Minor (Tamil Nadu)',
+      'Chennai Major (Tamil Nadu)',
+      'Kolkata Major (West Bengal)',
+      'Durgapur Minor (West Bengal)',
+      'customer',
+    ]);
+    expect(routePlanChain([])).toEqual([]);
+  });
+
+  it('names the open hop and says when every hop is complete', () => {
+    const hops = [
+      {
+        status: 'received',
+        quantity: 4,
+        fromHub: { name: 'Coimbatore Minor', zoneName: 'Tamil Nadu' },
+        toHub: { name: 'Chennai Major', zoneName: 'Tamil Nadu' },
+      },
+      {
+        status: 'active',
+        quantity: 4,
+        fromHub: { name: 'Chennai Major', zoneName: 'Tamil Nadu' },
+        toHub: null,
+      },
+    ];
+
+    expect(routePlanNextHop(hops)).toBe(
+      'Chennai Major (Tamil Nadu) → customer · active · 4 units',
+    );
+    expect(routePlanNextHop([{ ...hops[0], status: 'delivered' }])).toBe('Every hop is complete.');
+    expect(routePlanNextHop([])).toBe('Every hop is complete.');
+  });
+
+  it('names the rule that picked the destination zone', () => {
+    expect(zoneBasisLabel('boundary')).toBe('from the zone boundary');
+    expect(zoneBasisLabel('nearestMajor')).toBe('nearest major hub');
+    expect(zoneBasisLabel(null)).toBeNull();
   });
 });

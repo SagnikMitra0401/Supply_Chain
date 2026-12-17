@@ -7,7 +7,7 @@ import { hashPassword } from '../../src/auth/password.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { MongoClient } from 'mongodb';
 import { once } from 'node:events';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -32,7 +32,7 @@ async function startServer({ uri, config }) {
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);
@@ -58,7 +58,7 @@ async function stopServer({ client, db, server }) {
     server.close((error) => (error ? reject(error) : resolve()));
     server.closeAllConnections();
   });
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await client.close();
 }
 
@@ -98,7 +98,7 @@ function createShipment(base, session, reference, mode) {
 }
 
 test('simulation creation is allowed when the deployment enables it', { skip: SKIP }, async () => {
-  const { uri } = testDatabase(MONGODB_URI, 'modeon');
+  const { uri } = testDatabase(MONGODB_URI);
   const running = await startServer({ uri, config: configFor(uri, { allowSimulation: true }) });
 
   try {
@@ -118,7 +118,7 @@ test(
   'simulation creation is refused with a 403 when the deployment disables it',
   { skip: SKIP },
   async () => {
-    const { uri } = testDatabase(MONGODB_URI, 'modeoff');
+    const { uri } = testDatabase(MONGODB_URI);
     const running = await startServer({ uri, config: configFor(uri, { allowSimulation: false }) });
 
     try {

@@ -7,7 +7,7 @@ import { createLogger } from '../../src/lib/logger.js';
 import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -19,13 +19,13 @@ const PUNE = point(73.8567, 18.5204);
 const KOLKATA = point(88.3639, 22.5726);
 
 test('capacity split: a service carries only what it can, and the parts sum to the hop', { skip: SKIP }, async () => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'capacity');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const auth = createAuthStore(db);

@@ -113,9 +113,41 @@ hub chain per allocation (`orderLegPlans`), creates the first hop, and
 `POST /shipments/:id/receive` books the goods into the receiving hub's storage area with
 `transfer_in` before releasing the customer leg; a second receipt is refused.
 
-**Not built:** per-service capacity splitting, returns and network analytics — Phase 3.6,
-described in `WORKSTREAM_PHASE3_5_NETWORK.md` (N4, N7). The storage-area rename (N6) is
-also still pending.
+**Built 2026-12-12 (workstream N7a):** optional zone boundary polygons. A zone can carry
+one closed GeoJSON `Polygon`; the destination zone is decided by containment when the
+zone has a boundary and a major, the nearest major stays the fallback, and the plan and
+journey report `zoneBasis` (`boundary | nearestMajor`). Overlapping boundaries are
+refused when written.
+
+**Built 2026-12-12 (workstream N7b):** hierarchy-only replenishment suggestions. The
+Inventory tab reads the destination hub's shortfall against the product reorder point and
+the only legal source (a zone's major for a minor, the parent major for a satellite), capped
+by source stock and one vehicle. Nothing is stored and no transfer is created.
+
+**Built 2026-12-12 (workstream N7c):** satellite exceptions in analytics. The network
+endpoint groups exception and delayed legs per satellite and parent major and reports
+`coverage.hubsWithoutParent`; the analytics drawer shows the section.
+
+**Built 2026-12-16 (inventory network I1):** the Stock tab reads the whole network:
+hubs grouped by network zone with on hand, available, low lines and units in transit, a
+product × hub matrix, and the recent ledger movements of the selected hub. Every figure
+is folded from the ledger and scoped to the requested mode. The next inventory-network
+slices (replenishment transfer execution, per-hub stock policy, zone supply plan) are
+planned in `WORKSTREAM_INVENTORY_NETWORK.md`.
+
+**Built 2026-12-16 (inventory network I2, ADR 0026):** stock transfers execute
+replenishment. A transfer moves one product along the hub hierarchy (major → own minor
+or satellite, minor/satellite → own major, major → major across zones; longer routes are
+an ordered hop chain). The first hop leaves at creation with `transfer_out` from FEFO
+batches and real `transfer` shipment legs (split by service capacity and shown on the
+Shipments map and list); the receive gate books `transfer_in`, checks pooled capacity at
+the destination and releases the next hop. The Stock tab sends from a replenishment
+suggestion or manually and receives each open leg. The remaining inventory-network
+slices (per-hub stock policy, zone supply plan, inter-zone balancing) are planned in
+`WORKSTREAM_INVENTORY_NETWORK.md`.
+
+**Not built:** returns — the last open Phase 3 item, described in
+`WORKSTREAM_PHASE3_5_NETWORK.md`.
 
 ### Phase 4 — Supply simulation & reliability (ADR 0013)
 

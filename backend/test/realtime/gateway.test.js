@@ -13,7 +13,7 @@ import { createRealtimeGateway } from '../../src/realtime/gateway.js';
 import { createRealtimePublisher } from '../../src/realtime/publisher.js';
 import { CURSOR_RETENTION_MS } from '../../src/realtime/cursor.js';
 import { createShipmentStore } from '../../src/store/shipments.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -104,13 +104,13 @@ function trackingEvent({
 }
 
 test('realtime Socket.IO gateway authorization and replay', { skip: SKIP }, async (t) => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'realtime');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const authStore = createAuthStore(db);
@@ -465,7 +465,7 @@ test('realtime Socket.IO gateway authorization and replay', { skip: SKIP }, asyn
       server.close((error) => (error ? reject(error) : resolve()));
       server.closeAllConnections();
     });
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await client.close();
   }
 });

@@ -165,7 +165,12 @@ larger than the service's per-leg capacity leaves as parts. Proof: `network-api.
 - Transfer legs major → own-zone minor, major → major across zones, satellite ↔ parent
   major, backed by `transfer_out` / `transfer_in` movements and an idempotent receive gate.
 - Per-service capacity splitting of a leg (workstream N4) — done 2026-12-08.
-- Zone boundaries, hierarchy-only replenishment suggestions, hub-to-hub analytics (N7).
+- Zone boundaries (N7a), hierarchy-only replenishment suggestions (N7b) and satellite
+  exceptions in analytics (N7c) — all done 2026-12-12.
+- Inventory network control: network stock overview and hub ledger (I1) — done 2026-12-16;
+  stock transfer execution with hierarchy routes, receive gate and Shipments
+  visibility (I2) — done 2026-12-16; per-hub stock policy (I3) and zone supply plan
+  (I4–I6) are planned in `WORKSTREAM_INVENTORY_NETWORK.md`.
 - Deferred rename of storage zones to `storageAreas` (N6).
 
 Exit: an order served across hubs shows a real hub-to-hub leg backed by two ledger
@@ -176,8 +181,66 @@ replenishment edge connects two minors or crosses zones without a major.
 `orderLegPlans`, transfer legs major → own-zone minor and major → major across zones,
 `transfer_out` / `transfer_in` movements, an idempotent `POST /shipments/:id/receive`, and
 hops that leave as capacity-sized parts (N4) whose next hop consumes exactly the batches
-they arrived in. The exit is **not yet met**: boundaries/replenishment/analytics (N7) and
-the storage-area rename (N6) remain.
+they arrived in. Boundaries, replenishment and satellite analytics (N7) and the
+storage-area rename (N6) are done; returns remain before the Phase 3 exit is met.
+
+**Status 2026-12-13 (planned road, demo data, cancel):** `GET /orders/:id/route-plan`
+reads the planner's chain before dispatch (C8: the customer can cancel until stock leaves a
+hub). `scripts/seed-demo-network.js` builds a two-zone demo (Tamil Nadu and West Bengal)
+with stock in one minor hub, so the four-hop chain runs against real data.
+
+**Status 2026-12-12 (customer side):** the order queue now carries real demand. A
+customer portal creates orders scoped to a customer account; a planner accepts or
+declines them; the same coverage rule answers the promise and the allocation; and the
+tower navigation is three tabs (Shipments, Orders, Network). See ADR 0023 and C1–C6 in
+`WORKSTREAM_PHASE3_5_NETWORK.md`. Returns, fulfilment analytics and N7 boundaries remain.
+
+**Status 2026-12-14 (saved delivery addresses):** a customer account keeps a list of
+sites, the portal prices and places an order for the chosen one, and the order keeps a
+copy of that site. The browser sends an address id, never a point. See C9 and ADR 0025.
+The customer-side plan continues with reorder, an order-list split and a delivery note.
+
+**Status 2026-12-15 (order again):** a past order can fill the cart again at the cart
+version the portal read; an item that is no longer listed is dropped and named, and the
+site is kept. See C10.
+
+**Status 2026-12-15 (order number):** every order carries `ORD-<YYYY>-<6 digits>`, unique
+per organization, allocated before the order write; old orders get one from the backfill
+script. The portal and the tower read it. See C11. Next planned: stored cancellation
+reasons (C14), one tracking view (C12) and a help thread per order (C13).
+
+**Status 2026-12-15 (storefront redesign):** the customer side is now a light storefront
+with its own `--shop-*` tokens, a shop with search and product tiles, a cart with summary,
+order cards with a detail tracker and an account area. No API change. See C15 and
+`DESIGN_SYSTEM.md` §11. The C11–C14 plan above is unchanged.
+
+**Status 2026-12-15 (cancellation reason):** a cancelled order keeps a fixed reason code and
+an optional note (`cancellation { reasonCode, note, by, at }`); the portal selects the
+reason and shows it in the order timeline, and the tower queue and detail show it too. See
+C14 and ADR 0024. Next planned: one tracking view (C12) and a help thread per order (C13).
+
+**Status 2026-12-15 (Track view):** the portal order detail has one Track card: the six
+customer stages with times, one estimate with its basis, a next-step sentence (also for a
+delayed order), the latest update time and the cancel reason. Split legs read as one
+milestone. An open order refreshes every 30 s while the tab is visible. See C12. Next
+planned: a help thread per order (C13).
+
+**Status 2026-12-16 (inventory network):** the admin Stock tab now reads the whole
+network in one view: hubs grouped by zone with on hand, available, low lines and units in
+transit; a product × hub matrix; and each hub's recent ledger movements. See I1 in
+`WORKSTREAM_INVENTORY_NETWORK.md`, which plans the next slices: executing replenishment
+transfers from a major to its minors (I2), per-hub stock policy (I3) and a zone supply
+plan (I4–I6).
+
+**Status 2026-12-16 (stock transfers):** replenishment suggestions can be sent as real
+stock transfers (ADR 0026, I2). A transfer moves one product along the ADR 0020 edges:
+major → own minor or satellite, minor/satellite → own major for surplus, major → major
+across zones; a longer route is an ordered hop chain. The first hop leaves at creation
+(`transfer_out` from FEFO batches plus one `transfer` shipment leg per vehicle load);
+the receive gate books `transfer_in`, checks destination capacity and releases the next
+hop. The legs appear on the Shipments map and list; the Stock tab sends from a suggestion
+and receives per open leg. See I2 in `WORKSTREAM_INVENTORY_NETWORK.md`. Next planned:
+per-hub stock policy (I3), zone supply plan (I4) and inter-zone balancing (I5).
 
 ## Phase 4 — Supply simulation and reliability (ADR 0013)
 

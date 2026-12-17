@@ -34,7 +34,7 @@ Product, architecture, and design documentation lives in [`md_docs/`](md_docs/RE
 ```text
 .
 ├── backend/                  # Express 5 API, domain logic, MongoDB stores, outbox relay, Socket.IO
-│   ├── scripts/              # seed-dev.js, migrate-storage-areas.js, scan-secrets.js, CI/test helpers
+│   ├── scripts/              # seed-dev.js, seed-demo-network.js, migrate-storage-areas.js, scan-secrets.js, CI/test helpers
 │   ├── src/
 │   │   ├── analytics/        # MongoDB aggregation pipelines
 │   │   ├── auth/             # Sessions, CSRF, Argon2id, RBAC, rate limiting
@@ -116,6 +116,19 @@ Product, architecture, and design documentation lives in [`md_docs/`](md_docs/RE
    ```bash
    npm --prefix backend run seed
    ```
+
+   **Optional demo network.** To get two zones, five hubs, real hub stock, a customer
+   account and an operator plus a portal login, set `SEED_OPERATOR_PASSWORD` and
+   `SEED_CUSTOMER_PASSWORD` (12+ chars, plus optional `SEED_OPERATOR_EMAIL`,
+   `SEED_CUSTOMER_EMAIL`, `SEED_ORGANIZATION_NAME`) and run:
+   ```bash
+   npm --prefix backend run seed:demo
+   ```
+   The script is idempotent. It stocks `DEMO-VALVE-1` only in Coimbatore Minor (Tamil
+   Nadu) and saves two delivery sites for the buyer: Durgapur site (default, West Bengal)
+   and Chennai site (Tamil Nadu). One Durgapur order walks Coimbatore → Chennai → Kolkata
+   → Durgapur → customer; the portal picker can show a different plan for Chennai. No
+   password is written to a file.
 
 5. **Start the API and frontend:**
    ```bash

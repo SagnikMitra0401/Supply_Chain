@@ -316,8 +316,8 @@ export default function ShipmentDetail({
             </h3>
             <p className="detail__note">
               {fromHubName ? `${fromHubName} → ${toHubName}. ` : `Arriving at ${toHubName}. `}
-              Receiving books the units into the destination hub and releases the next leg. It is
-              the only way to finish a hub-to-hub transfer.
+              Receiving books the units into the destination hub and releases the next hop when one
+              is planned. It is the only way to finish a hub-to-hub transfer.
             </p>
             <div className="commands__buttons">
               <button

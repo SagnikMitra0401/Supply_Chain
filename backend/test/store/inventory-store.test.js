@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MongoClient } from 'mongodb';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { createInventoryStore } from '../../src/store/inventory.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -14,14 +14,14 @@ const PRODUCT = '65f1a2b3c4d5e6f708192a3c';
 const BATCH = '65f1a2b3c4d5e6f708192a3d';
 const ZONE = '65f1a2b3c4d5e6f708192a40';
 
-async function setup(label) {
-  const { uri, name } = testDatabase(MONGODB_URI, label);
+async function setup() {
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   return { client, db, inventory: createInventoryStore(db) };
@@ -42,7 +42,7 @@ function base(type, quantity, extra = {}) {
 }
 
 test('movements append and fold through the store', { skip: SKIP }, async () => {
-  const { client, inventory } = await setup('invfold');
+  const { client, inventory } = await setup();
 
   try {
     await inventory.appendMovement({ movement: base('receipt', 100) });
@@ -60,7 +60,7 @@ test('movements append and fold through the store', { skip: SKIP }, async () => 
 });
 
 test('zone occupancy sums physical stock across batches', { skip: SKIP }, async () => {
-  const { client, inventory } = await setup('invzone');
+  const { client, inventory } = await setup();
 
   try {
     const otherBatch = '65f1a2b3c4d5e6f708192a3f';
@@ -82,7 +82,7 @@ test('zone occupancy sums physical stock across batches', { skip: SKIP }, async 
 });
 
 test('simulation and live stock fold separately', { skip: SKIP }, async () => {
-  const { client, inventory } = await setup('invmode');
+  const { client, inventory } = await setup();
 
   try {
     await inventory.appendMovement({ movement: base('receipt', 10) });
@@ -106,7 +106,7 @@ test(
   'a write-off without a reason is rejected before it reaches the ledger',
   { skip: SKIP },
   async () => {
-    const { client, inventory } = await setup('invwo');
+    const { client, inventory } = await setup();
 
     try {
       await assert.rejects(

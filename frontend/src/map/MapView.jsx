@@ -51,6 +51,8 @@ export default function MapView({
   // hubs may carry `role` and `coverageRadiusKm`.
   networkZones = [],
   networkDraft = null,
+  // N7a: boundary corners being drawn, in [longitude, latitude] order.
+  boundaryDraft = [],
   pickLabel = null,
 }) {
   const containerRef = useRef(null);
@@ -259,6 +261,7 @@ export default function MapView({
         for (const zone of networkZones) addZoneExtent(layer, zone);
         for (const hub of hubs) addHubCoverage(layer, hub);
         if (networkDraft) addNetworkDraft(layer, networkDraft);
+        if (boundaryDraft.length > 0) addBoundaryDraft(layer, boundaryDraft);
       }
 
       for (const hub of hubsVisible ? hubs : []) {
@@ -353,6 +356,7 @@ export default function MapView({
     drawRoutes,
     networkZones,
     networkDraft,
+    boundaryDraft,
   ]);
 
   // Focus a newly selected shipment only when the selection itself changes.
@@ -796,6 +800,23 @@ function networkSampleClass(item) {
 }
 
 function addZoneExtent(layer, zone) {
+  // N7a: a written boundary is the zone's shape, so it replaces the estimated
+  // radius circle. A zone without one keeps the extent circle as information.
+  const ring = zone?.boundary?.coordinates?.[0];
+  if (Array.isArray(ring) && ring.length >= 4 && typeof L.polygon === 'function') {
+    const latlngs = ring.map((position) => [position[1], position[0]]);
+    L.polygon(latlngs, {
+      className: 'map-zone map-zone--boundary',
+      weight: 1.6,
+      dashArray: null,
+      fillOpacity: 0.06,
+      interactive: false,
+    })
+      .bindTooltip(`${zone.name} · boundary`, { sticky: true, className: 'map__tip' })
+      .addTo(layer);
+    return;
+  }
+
   if (typeof L.circle !== 'function') return;
   const point = zone?.major?.point;
   if (!point || !Number.isFinite(zone?.maxDeliveryRadiusKm)) return;
@@ -829,6 +850,36 @@ function addHubCoverage(layer, hub) {
     fillOpacity: 0.04,
     interactive: false,
   }).addTo(layer);
+}
+
+function addBoundaryDraft(layer, points) {
+  const latlngs = points.map(([lng, lat]) => [lat, lng]);
+
+  if (latlngs.length >= 3 && typeof L.polygon === 'function') {
+    L.polygon(latlngs, {
+      className: 'map-zone map-zone--boundary map-zone--draft',
+      weight: 2,
+      fillOpacity: 0.08,
+      interactive: false,
+    }).addTo(layer);
+  } else if (typeof L.polyline === 'function') {
+    L.polyline(latlngs, {
+      className: 'map-zone map-zone--draft',
+      weight: 2,
+      interactive: false,
+    }).addTo(layer);
+  }
+
+  if (typeof L.circleMarker !== 'function') return;
+  for (const point of latlngs) {
+    L.circleMarker(point, {
+      radius: 4,
+      className: 'map-vertex',
+      weight: 1.5,
+      fillOpacity: 1,
+      interactive: false,
+    }).addTo(layer);
+  }
 }
 
 function addNetworkDraft(layer, preview) {

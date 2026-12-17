@@ -8,7 +8,7 @@ import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { createCarrierStore } from '../../src/store/carriers.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -25,13 +25,13 @@ test(
   'shipment filters, viewport queries, carrier creation and audit reads',
   { skip: SKIP },
   async (t) => {
-    const { uri, name } = testDatabase(MONGODB_URI, 'filters');
+    const { uri, name } = testDatabase(MONGODB_URI);
     assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
     const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
     await client.connect();
     const db = client.db();
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await ensureIndexes(db);
 
     const store = createAuthStore(db);
@@ -386,7 +386,7 @@ test(
         server.close((error) => (error ? reject(error) : resolve()));
         server.closeAllConnections();
       });
-      await db.dropDatabase();
+      await resetTestDatabase(db);
       await client.close();
     }
   },

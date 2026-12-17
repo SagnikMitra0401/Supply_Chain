@@ -13,6 +13,10 @@ export function toNetworkZoneResource(zone, group = {}) {
     name: zone.name,
     maxDeliveryRadiusKm: zone.maxDeliveryRadiusKm ?? null,
     estimatedAreaKm2: radiusAreaKm2(zone.maxDeliveryRadiusKm),
+    // N7a: the ring is returned unchanged; `hasBoundary` is the flag a client
+    // needs to draw an outline without parsing the polygon.
+    boundary: zone.boundary ?? null,
+    hasBoundary: Boolean(zone.boundary),
     notes: zone.notes ?? null,
     major: group.major ? toHubResource(group.major) : null,
     minors: (group.minors ?? []).map(toHubResource),

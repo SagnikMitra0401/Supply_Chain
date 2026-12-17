@@ -1,3 +1,4 @@
+import { parsePolygon } from './geo.js';
 import { hubTier } from './hubs.js';
 import {
   ValidationError,
@@ -40,11 +41,28 @@ export function validateNetworkZoneInput(input = {}, { partial = false } = {}) {
         : null
       : parseOptionalText(input.notes, 'notes', { maxLength: 500 });
 
-  if (partial && name === undefined && maxDeliveryRadiusKm === undefined && notes === undefined) {
+  // ADR 0020 §6 / N7a: an optional boundary makes the destination zone a fact.
+  // `null` clears it; an absent field leaves it unchanged on a patch.
+  const boundary =
+    input.boundary === undefined
+      ? partial
+        ? undefined
+        : null
+      : input.boundary === null
+        ? null
+        : parsePolygon(input.boundary, 'boundary');
+
+  if (
+    partial &&
+    name === undefined &&
+    maxDeliveryRadiusKm === undefined &&
+    notes === undefined &&
+    boundary === undefined
+  ) {
     throw new ValidationError('Provide at least one field to update.');
   }
 
-  return { name, maxDeliveryRadiusKm, notes };
+  return { name, maxDeliveryRadiusKm, notes, boundary };
 }
 
 export function validateHubNetworkInput(input = {}) {
@@ -97,6 +115,15 @@ export function hubCanServe(hub, distance) {
   if (role === 'major') return true;
   if (!Number.isFinite(hub?.coverageRadiusKm)) return true;
   return distance <= hub.coverageRadiusKm;
+}
+
+// FR-NET-07 as amended by N8: a minor or satellite that does not cover the
+// destination can still be the source. Its stock leaves through a zone major
+// that can receive a transfer, and the last mile comes from a hub that covers
+// the destination. `canRouteViaMajor` is that fact, already checked by the
+// caller against the storage areas it loaded.
+export function hubCanSource(hub, distance, canRouteViaMajor = false) {
+  return hubCanServe(hub, distance) || canRouteViaMajor;
 }
 
 export function radiusAreaKm2(radiusKm) {

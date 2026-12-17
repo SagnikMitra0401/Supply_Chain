@@ -7,7 +7,7 @@ import { createLogger } from '../../src/lib/logger.js';
 import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -15,14 +15,14 @@ const PASSWORD = 'correct horse battery staple';
 const CLIENT_ORIGIN = 'http://localhost:5173';
 const LOGIN_MAX_FAILURES = 10;
 
-async function start(t, label) {
-  const { uri, name } = testDatabase(MONGODB_URI, label);
+async function start() {
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);
@@ -64,15 +64,15 @@ async function start(t, label) {
       server.close((error) => (error ? reject(error) : resolve()));
       server.closeAllConnections();
     });
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await client.close();
   }
 
   return { signIn, stop };
 }
 
-test('ten successful sign-ins in the window all succeed', { skip: SKIP }, async (t) => {
-  const { signIn, stop } = await start(t, 'loginregen');
+test('ten successful sign-ins in the window all succeed', { skip: SKIP }, async () => {
+  const { signIn, stop } = await start();
 
   try {
     // Regression: the old limiter counted every attempt, so the 11th success
@@ -89,8 +89,8 @@ test('ten successful sign-ins in the window all succeed', { skip: SKIP }, async 
 test(
   'repeated failures still lock out and a correct password is refused during the lockout',
   { skip: SKIP },
-  async (t) => {
-    const { signIn, stop } = await start(t, 'loginlock');
+  async () => {
+    const { signIn, stop } = await start();
 
     try {
       for (let index = 0; index < LOGIN_MAX_FAILURES; index += 1) {
@@ -121,8 +121,8 @@ test(
 test(
   'an unknown email is rate limited the same way, without revealing existence',
   { skip: SKIP },
-  async (t) => {
-    const { signIn, stop } = await start(t, 'loginenum');
+  async () => {
+    const { signIn, stop } = await start();
 
     try {
       for (let index = 0; index < LOGIN_MAX_FAILURES; index += 1) {
@@ -147,8 +147,8 @@ test(
 test(
   'a successful sign-in after some failures resets the failure budget',
   { skip: SKIP },
-  async (t) => {
-    const { signIn, stop } = await start(t, 'loginreset');
+  async () => {
+    const { signIn, stop } = await start();
 
     try {
       for (let index = 0; index < LOGIN_MAX_FAILURES - 1; index += 1) {

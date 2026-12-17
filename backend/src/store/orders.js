@@ -9,12 +9,22 @@ import {
   RESERVATION_TTL_MS,
   isTerminalOrderStatus,
   orderStatusAfterAllocation,
+  parseDestination,
+  parseOrderLines,
   validateOrderInput,
 } from '../domain/orders.js';
+import { rankSourcing } from '../domain/sourcing.js';
+import { validateAcceptanceDecision } from '../domain/acceptance.js';
+import { OPERATOR_CANCELLATION } from '../domain/cancellation.js';
 import { ValidationError } from '../domain/validation.js';
-import { hubCanServe, hubRole } from '../domain/network.js';
+import { hubCanServe, hubCanSource, hubRole } from '../domain/network.js';
 import { buildJourney } from '../domain/journey.js';
-import { PLAN_REASON_MESSAGES, planOrderLegs } from '../domain/legPlan.js';
+import {
+  PLAN_REASON_MESSAGES,
+  planOrderLegs,
+  resolveDestinationZone,
+  zoneOfHub,
+} from '../domain/legPlan.js';
 import { splitLegQuantities } from '../domain/legSplit.js';
 import { appendDomainEvent } from '../events/domainEvent.js';
 import { buildEnvelope } from '../events/envelope.js';
@@ -22,6 +32,7 @@ import { enqueueOutbox } from '../events/outbox.js';
 import { insertEventOnce } from '../events/store.js';
 import { toObjectId } from '../lib/ids.js';
 import { normalizeReference } from '../domain/reference.js';
+import { allocateOrderNumber } from './orderNumbers.js';
 import { createBatchStore } from './batches.js';
 import { createInventoryStore } from './inventory.js';
 import { createProductStore } from './products.js';
@@ -40,7 +51,18 @@ export function createOrderStore(db) {
   const products = createProductStore(db);
 
   return {
-    async create({ organizationId, input, actorId = null, correlationId = null }) {
+    async create({
+      organizationId,
+      input,
+      actorId = null,
+      correlationId = null,
+      customerAccountId = null,
+      // C9: a portal order names the saved site it was placed for. The label and
+      // point are copied, so a later address edit never rewrites the order.
+      customerAddressId = null,
+      deliveryAddress = null,
+      placedVia = 'operator',
+    }) {
       const organization = toObjectId(organizationId);
       if (!organization) throw new ValidationError('organizationId is invalid.');
 
@@ -59,6 +81,12 @@ export function createOrderStore(db) {
       }
       const serviceLevel = fields.serviceLevel ?? transport?.serviceLevel ?? 'standard';
       const now = new Date();
+      // C11: the number is allocated before the transaction. A failed order
+      // leaves a gap, which is fine; a repeat is impossible.
+      const orderNumber = await allocateOrderNumber(db, {
+        organizationId: organization,
+        year: now.getUTCFullYear(),
+      });
 
       const orderId = await withTransaction(db, async (session) => {
         const productIds = fields.lines.map((line) => line.productId);
@@ -74,6 +102,7 @@ export function createOrderStore(db) {
           organizationId: organization,
           reference: fields.reference,
           referenceNormalized: fields.referenceNormalized,
+          orderNumber,
           destination: fields.destination,
           requestedDeliveryFrom: fields.requestedDeliveryFrom,
           requestedDeliveryTo: fields.requestedDeliveryTo,
@@ -81,6 +110,22 @@ export function createOrderStore(db) {
           transportServiceId: transport ? transport._id : null,
           status: 'placed',
           mode: fields.mode,
+          // ADR 0023 + C7: a portal order is confirmed at placement. There is no
+          // payment step, so it does not wait in a pending state. An
+          // operator-placed order is also accepted on creation.
+          customerAccountId: customerAccountId ? toObjectId(customerAccountId) : null,
+          customerAddressId: customerAddressId ? toObjectId(customerAddressId) : null,
+          deliveryAddress: deliveryAddress
+            ? { label: deliveryAddress.label ?? null, point: deliveryAddress.point ?? null }
+            : null,
+          customerReference: fields.customerReference ?? null,
+          placedVia,
+          acceptance: {
+            state: 'accepted',
+            at: now,
+            by: actorId ?? null,
+            reason: null,
+          },
           createdAt: now,
           updatedAt: now,
         };
@@ -131,15 +176,17 @@ export function createOrderStore(db) {
       return this.findById({ organizationId, orderId });
     },
 
-    async findById({ organizationId, orderId, session }) {
+    async findById({ organizationId, orderId, session, customerAccountId = null }) {
       const organization = toObjectId(organizationId);
       const id = toObjectId(orderId);
       if (!organization || !id) return null;
 
-      const order = await orders.findOne(
-        { _id: id, organizationId: organization },
-        session ? { session } : {},
-      );
+      const filter = { _id: id, organizationId: organization };
+      // Portal reads never trust an id alone: the account scope is part of the
+      // query, so a foreign order is simply not found.
+      if (customerAccountId) filter.customerAccountId = toObjectId(customerAccountId);
+
+      const order = await orders.findOne(filter, session ? { session } : {});
       if (!order) return null;
       return hydrateOrder({
         organizationId,
@@ -152,12 +199,14 @@ export function createOrderStore(db) {
       });
     },
 
-    async list({ organizationId, limit = 50 }) {
+    async list({ organizationId, limit = 50, customerAccountId = null }) {
       const organization = toObjectId(organizationId);
       if (!organization) return [];
       const capped = Math.min(Math.max(Number(limit) || 50, 1), 100);
+      const filter = { organizationId: organization };
+      if (customerAccountId) filter.customerAccountId = toObjectId(customerAccountId);
       const rows = await orders
-        .find({ organizationId: organization })
+        .find(filter)
         .sort({ createdAt: -1 })
         .limit(capped)
         .toArray();
@@ -196,17 +245,18 @@ export function createOrderStore(db) {
         majorByZone.set(String(hub.networkZoneId), hub);
       }
 
-      let zone = null;
-      let bestDistance = Number.POSITIVE_INFINITY;
-      for (const zoneRow of zoneRows) {
-        const major = majorByZone.get(String(zoneRow._id));
-        if (!major?.location) continue;
-        const distance = distanceKm(major.location, order.destination.point);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          zone = { zone: zoneRow, major };
-        }
-      }
+      // N7a: the detail page names the rule the same resolver used at dispatch.
+      const resolved = resolveDestinationZone({
+        destination: order.destination,
+        majorByZone,
+        zones: zoneRows,
+      });
+      const resolvedZoneRow = resolved.zoneId
+        ? zoneRows.find((row) => String(row._id) === resolved.zoneId)
+        : null;
+      const zone = resolvedZoneRow
+        ? { zone: resolvedZoneRow, major: majorByZone.get(resolved.zoneId) }
+        : null;
 
       return {
         order: {
@@ -222,6 +272,7 @@ export function createOrderStore(db) {
           shipments: shipmentRows,
           hubById,
           zone,
+          zoneBasis: resolved.basis,
           zoneNameById: new Map(zoneRows.map((row) => [String(row._id), row.name])),
           planByShipment: hopByShipment(planRows),
         }),
@@ -240,6 +291,104 @@ export function createOrderStore(db) {
           toHub: hubSummaryById(hubById, plan.toHubId),
           receivedAt: toIsoValue(plan.receivedAt),
         })),
+      };
+    },
+
+    // N8: the ordered hub chain for the order's active allocations, computed by
+    // the same planner dispatch uses. This is a read: a plan row is written only
+    // when the order is dispatched, so an operator can see the road ahead first.
+    async routePlan({ organizationId, orderId }) {
+      const organization = toObjectId(organizationId);
+      const id = toObjectId(orderId);
+      if (!organization || !id) throw new ValidationError('orderId is invalid.');
+
+      const order = await this.findById({ organizationId, orderId });
+      if (!order) return null;
+
+      const [hubRows, zoneRows, allocationRows, planRows, shipmentRows] = await Promise.all([
+        hubs.find({ organizationId: organization }).toArray(),
+        db.collection('networkZones').find({ organizationId: organization }).toArray(),
+        allocations
+          .find(
+            {
+              organizationId: organization,
+              orderId: id,
+              status: { $in: ['reserved', 'dispatched'] },
+            },
+            {
+              projection: {
+                hubId: 1,
+                storageAreaId: 1,
+                productId: 1,
+                batchId: 1,
+                quantity: 1,
+                orderLineId: 1,
+              },
+            },
+          )
+          .sort({ createdAt: 1, _id: 1 })
+          .toArray(),
+        legPlans.find({ organizationId: organization, orderId: id }).sort({ sequence: 1 }).toArray(),
+        shipments.find({ organizationId: organization, orderId: id }).toArray(),
+      ]);
+
+      if (allocationRows.length === 0) {
+        return { orderId: String(id), zoneBasis: null, hops: [], reason: null, message: null };
+      }
+
+      const storageZoneByHub = await firstStorageZoneByHub({ db, organizationId: organization });
+      const plan = planOrderLegs({
+        destination: order.destination,
+        allocations: allocationRows,
+        hubs: hubRows,
+        storageZoneByHub,
+        zones: zoneRows,
+      });
+      if (!plan.ok) {
+        return {
+          orderId: String(id),
+          zoneBasis: null,
+          hops: [],
+          reason: plan.reason,
+          message: PLAN_REASON_MESSAGES[plan.reason] ?? null,
+        };
+      }
+
+      const hubById = new Map(hubRows.map((hub) => [String(hub._id), hub]));
+      const zoneNameById = new Map(zoneRows.map((zone) => [String(zone._id), zone.name]));
+      const storedByHop = new Map(
+        planRows.map((row) => [`${String(row.allocationId)}-${row.hopIndex}`, row]),
+      );
+      const legsByHop = new Map();
+      for (const leg of shipmentRows) {
+        if (!leg.legPlanId) continue;
+        const key = String(leg.legPlanId);
+        legsByHop.set(key, [...(legsByHop.get(key) ?? []), leg]);
+      }
+
+      const hops = plan.plans.map((hop) => {
+        const stored = storedByHop.get(`${hop.allocationId}-${hop.hopIndex}`) ?? null;
+        const legs = stored ? (legsByHop.get(String(stored._id)) ?? []) : [];
+        return {
+          sequence: hop.sequence,
+          hopIndex: hop.hopIndex,
+          hopCount: hop.hopCount,
+          kind: hop.kind,
+          quantity: hop.quantity,
+          productId: hop.productId,
+          allocationId: hop.allocationId,
+          fromHub: routeHubSummary(hubById, hop.fromHubId, zoneNameById),
+          toHub: routeHubSummary(hubById, hop.toHubId, zoneNameById),
+          status: hopStatus({ stored, legs, kind: hop.kind }),
+        };
+      });
+
+      return {
+        orderId: String(id),
+        zoneBasis: plan.zoneBasis,
+        hops,
+        reason: null,
+        message: null,
       };
     },
 
@@ -297,6 +446,17 @@ export function createOrderStore(db) {
           .toArray();
         const hubById = new Map(hubRows.map((hub) => [String(hub._id), hub]));
         const zoneById = new Map(zoneRows.map((zone) => [String(zone._id), zone]));
+        const majorByZone = new Map();
+        for (const hub of hubRows) {
+          if (hubRole(hub) === 'major' && hub.networkZoneId) {
+            majorByZone.set(String(hub.networkZoneId), hub);
+          }
+        }
+        const storageZoneByHub = await firstStorageZoneByHub({
+          db,
+          organizationId: organization,
+          session,
+        });
 
         const now = new Date();
         const remainingByBatch = new Map();
@@ -334,10 +494,18 @@ export function createOrderStore(db) {
           if (freeCapacity <= 0) continue;
 
           const distance = distanceKm(hub.location, order.destination.point);
-          // ADR 0020: a minor or satellite only serves destinations inside its
-          // configured coverage. Majors cover their whole zone, so a major is
-          // what makes cross-zone sourcing possible.
-          if (!hubCanServe(hub, distance)) continue;
+          // ADR 0020 + FR-NET-07: a minor or satellite serves a destination
+          // directly only inside its coverage. Its stock can still be sold when
+          // the chain can move it out: its zone major (or, for a satellite, its
+          // parent major) must be able to receive a transfer. The last mile then
+          // comes from a hub that covers the destination.
+          const major = zoneMajorOf(hub, hubById, majorByZone);
+          const routedVia =
+            major && storageZoneByHub.has(String(major._id))
+              ? (major.name ?? 'the zone major')
+              : null;
+          if (!hubCanSource(hub, distance, Boolean(routedVia))) continue;
+          const covers = hubCanServe(hub, distance);
           const role = hubRole(hub);
           const score = allocationScore({
             hubLocation: hub.location,
@@ -355,6 +523,7 @@ export function createOrderStore(db) {
             zone,
             distance,
             role,
+            routedVia: covers ? null : routedVia,
             score,
             freeCapacity,
             occupancy,
@@ -406,6 +575,7 @@ export function createOrderStore(db) {
                 capacityUnits: candidate.zone.capacityUnits,
                 expiryAt: candidate.expiryAt,
                 role: candidate.role,
+                routedVia: candidate.routedVia,
                 now,
               }),
               reservedUntil: new Date(now.getTime() + RESERVATION_TTL_MS),
@@ -501,7 +671,181 @@ export function createOrderStore(db) {
       return this.findById({ organizationId, orderId });
     },
 
-    async cancel({ organizationId, orderId, actorId = null, correlationId = null }) {
+    // ADR 0023: the same rule the allocation applies, answered before anything
+    // is written. The portal and the order form both read this, so a promise
+    // shown to a customer is a promise the allocation can keep.
+    async sourcingPreview({ organizationId, input = {} }) {
+      const organization = toObjectId(organizationId);
+      if (!organization) throw new ValidationError('organizationId is invalid.');
+
+      const destination = parseDestination(input.destination);
+      const lines = parseOrderLines(input.lines);
+      const mode = input.mode === 'simulation' ? 'simulation' : 'live';
+      const now = new Date();
+
+      const productIds = [...new Set(lines.map((line) => String(line.productId)))].map(toObjectId);
+      const [candidateBatches, hubRows, zoneRows] = await Promise.all([
+        batches.listAvailable({ organizationId, productIds, now }),
+        hubs.find({ organizationId: organization }).toArray(),
+        zones.find({ organizationId: organization }).toArray(),
+      ]);
+      const hubById = new Map(hubRows.map((hub) => [String(hub._id), hub]));
+      const zoneById = new Map(zoneRows.map((zone) => [String(zone._id), zone]));
+      const majorByZone = new Map();
+      for (const hub of hubRows) {
+        if (hubRole(hub) === 'major' && hub.networkZoneId) {
+          majorByZone.set(String(hub.networkZoneId), hub);
+        }
+      }
+      const storageZoneByHub = await firstStorageZoneByHub({
+        db,
+        organizationId: organization,
+      });
+
+      const candidates = [];
+      for (const batch of candidateBatches) {
+        const hub = hubById.get(String(batch.hubId));
+        const zone = zoneById.get(String(batch.storageAreaId));
+        if (!hub?.location || !zone) continue;
+
+        const fold = await inventory.foldBatch({ organizationId, mode, batchId: batch._id });
+        if (fold.available <= 0) continue;
+
+        const distance = distanceKm(hub.location, destination.point);
+        // The preview and the allocation must agree, so both use the same rule.
+        const major = zoneMajorOf(hub, hubById, majorByZone);
+        const canRouteViaMajor = Boolean(major) && storageZoneByHub.has(String(major._id));
+        if (!hubCanSource(hub, distance, canRouteViaMajor)) continue;
+
+        candidates.push({
+          hubId: batch.hubId,
+          productId: batch.productId,
+          role: hubRole(hub),
+          distanceKm: distance,
+          available: fold.available,
+        });
+      }
+
+      let promise = null;
+      if (input.transportServiceId) {
+        const service = await transportServices.findOne({
+          _id: toObjectId(input.transportServiceId),
+          organizationId: organization,
+          active: { $ne: false },
+        });
+        if (service?.transitHours) {
+          promise = {
+            estimateAt: new Date(now.getTime() + service.transitHours * 3_600_000),
+            basis: 'service',
+            transportServiceId: String(service._id),
+          };
+        }
+      }
+      if (!promise && input.requestedDeliveryTo) {
+        const to = new Date(input.requestedDeliveryTo);
+        if (!Number.isNaN(to.getTime())) {
+          promise = { estimateAt: to, basis: 'requestedWindow', transportServiceId: null };
+        }
+      }
+
+      return rankSourcing({ lines, candidates, promise });
+    },
+
+    // Accept runs the existing allocation; decline records the reason and leaves
+    // no reservation behind. Both are one-way transitions from `pending`.
+    async decideAcceptance({
+      organizationId,
+      orderId,
+      decision,
+      reason = null,
+      actorId = null,
+      correlationId = null,
+    }) {
+      const organization = toObjectId(organizationId);
+      const id = toObjectId(orderId);
+      if (!organization || !id) throw new ValidationError('orderId is invalid.');
+      if (decision !== 'accept' && decision !== 'decline') {
+        throw new ValidationError('decision must be accept or decline.');
+      }
+
+      // C7: the decision rule is pure, so it is tested without a database.
+      const { state, note } = validateAcceptanceDecision({ decision, reason });
+
+      const order = await orders.findOne({ _id: id, organizationId: organization });
+      if (!order) throw new HttpError(404, 'ORDER_NOT_FOUND', 'Order was not found.');
+      if (order.acceptance?.state !== 'pending') {
+        throw new HttpError(409, 'ORDER_NOT_PENDING', 'This order is not waiting for acceptance.');
+      }
+
+      const now = new Date();
+      const claimed = await orders.updateOne(
+        { _id: id, organizationId: organization, 'acceptance.state': 'pending' },
+        {
+          $set: {
+            acceptance: { state, at: now, by: actorId ?? null, reason: note || null },
+            updatedAt: now,
+          },
+        },
+      );
+      if (claimed.matchedCount === 0) {
+        throw new HttpError(409, 'ORDER_NOT_PENDING', 'This order is not waiting for acceptance.');
+      }
+
+      if (decision === 'decline') {
+        await orders.updateOne(
+          { _id: id, organizationId: organization },
+          { $set: { status: 'cancelled', updatedAt: now } },
+        );
+        await appendDomainEvent({
+          organizationId,
+          orderId: id,
+          eventType: 'order.declined',
+          mode: order.mode,
+          actorId,
+          occurredAt: now,
+          payload: { reason: note, correlationId },
+        });
+        return this.findById({ organizationId, orderId: id });
+      }
+
+      try {
+        await this.allocate({ organizationId, orderId: id, actorId, correlationId });
+      } catch (error) {
+        // The acceptance is a claim on future work. If allocation refuses there
+        // is nothing to prepare, so the order goes back to pending instead of
+        // sitting accepted with no stock.
+        await orders.updateOne(
+          { _id: id, organizationId: organization, 'acceptance.state': 'accepted' },
+          {
+            $set: {
+              acceptance: { state: 'pending', at: null, by: null, reason: null },
+              updatedAt: new Date(),
+            },
+          },
+        );
+        throw error;
+      }
+
+      await appendDomainEvent({
+        organizationId,
+        orderId: id,
+        eventType: 'order.accepted',
+        mode: order.mode,
+        actorId,
+        occurredAt: now,
+        payload: { correlationId },
+      });
+
+      return this.findById({ organizationId, orderId: id });
+    },
+
+    async cancel({
+      organizationId,
+      orderId,
+      actorId = null,
+      correlationId = null,
+      cancellation = null,
+    }) {
       const organization = toObjectId(organizationId);
       const id = toObjectId(orderId);
       if (!organization || !id) throw new ValidationError('orderId is invalid.');
@@ -577,9 +921,18 @@ export function createOrderStore(db) {
           });
         }
 
+        // C14: the reason lives on the order, so the tower and the portal
+        // timeline can show it without reading the audit log. A cancel with no
+        // reason given is an operator cancel.
+        const record = {
+          reasonCode: cancellation?.reasonCode ?? OPERATOR_CANCELLATION,
+          note: cancellation?.note ?? null,
+          by: actorId ?? null,
+          at: now,
+        };
         await orders.updateOne(
           { _id: id, organizationId: organization },
-          { $set: { status: 'cancelled', updatedAt: now } },
+          { $set: { status: 'cancelled', cancellation: record, updatedAt: now } },
           { session },
         );
         await appendDomainEvent(session, {
@@ -589,7 +942,7 @@ export function createOrderStore(db) {
           mode: order.mode,
           actorId,
           occurredAt: now,
-          payload: { released: active.length },
+          payload: { released: active.length, reasonCode: record.reasonCode },
         });
       });
 
@@ -619,9 +972,13 @@ export function createOrderStore(db) {
           throw new HttpError(409, 'NOTHING_TO_DISPATCH', 'No reserved allocation is waiting.');
         }
 
-        const hubRows = await hubs
-          .find({ organizationId: organization }, { session })
-          .toArray();
+        const [hubRows, networkZoneRows] = await Promise.all([
+          hubs.find({ organizationId: organization }, { session }).toArray(),
+          db
+            .collection('networkZones')
+            .find({ organizationId: organization }, { session })
+            .toArray(),
+        ]);
         const hubById = new Map(hubRows.map((hub) => [String(hub._id), hub]));
         const storageZoneByHub = await firstStorageZoneByHub({
           db,
@@ -642,6 +999,7 @@ export function createOrderStore(db) {
           allocations: reserved,
           hubs: hubRows,
           storageZoneByHub,
+          zones: networkZoneRows,
         });
         if (!plan.ok) {
           throw new HttpError(
@@ -1379,6 +1737,41 @@ function hubSummaryById(hubById, hubId) {
     id: String(hub._id),
     name: hub.name ?? null,
     role: hub.networkRole ?? hub.tier ?? null,
+  };
+}
+
+// The hub that can consolidate a non-major's stock for a cross-zone move.
+function zoneMajorOf(hub, hubById, majorByZone) {
+  if (hubRole(hub) === 'satellite') {
+    const parent = hub?.parentHubId ? hubById.get(String(hub.parentHubId)) : null;
+    return parent && hubRole(parent) === 'major' ? parent : null;
+  }
+  if (!hub?.networkZoneId) return null;
+  return majorByZone.get(String(hub.networkZoneId)) ?? null;
+}
+
+// N8: the plan read and the journey agree on what a hop status means. A hop
+// with no leg is planned, a hop with a leg is on the road, a received transfer
+// is in the hub, and a delivered customer leg is done.
+function hopStatus({ stored, legs, kind }) {
+  if (kind === 'delivery' && legs.length > 0 && legs.every((leg) => leg.status === 'delivered')) {
+    return 'delivered';
+  }
+  if (stored?.status === 'received') return 'received';
+  if (legs.length > 0) return 'active';
+  return 'planned';
+}
+
+function routeHubSummary(hubById, hubId, zoneNameById) {
+  if (!hubId) return null;
+  const hub = hubById.get(String(hubId));
+  if (!hub) return { id: String(hubId), name: null, role: null, zoneName: null };
+  const zoneId = zoneOfHub(hub, hubById);
+  return {
+    id: String(hub._id),
+    name: hub.name ?? null,
+    role: hub.networkRole ?? hub.tier ?? null,
+    zoneName: zoneId ? (zoneNameById.get(zoneId) ?? null) : null,
   };
 }
 

@@ -5,12 +5,14 @@ export const PIPELINES = Object.freeze({
   OVERVIEW: 'shipmentCountsByStatus',
   THROUGHPUT: 'shipmentThroughputByDay',
   NETWORK: 'hubToHubVolumeByPair',
+  SATELLITE_EXCEPTIONS: 'satelliteExceptionsByHub',
 });
 
 export const RESULT_LIMITS = Object.freeze({
   overview: 20,
   throughput: 400,
   network: 50,
+  satelliteExceptions: 200,
 });
 
 export function shipmentCountsByStatus({ organizationId, mode, carrierId = null, from, to }) {
@@ -96,6 +98,42 @@ export function hubToHubVolumeByPair({ organizationId, mode, carrierId = null, f
         toHubName: { $arrayElemAt: ['$toHub.name', 0] },
       },
     },
+  ];
+}
+
+// N7c: legs that are exceptions or delayed and touch one of the satellites.
+// The same window, mode and carrier filters apply, so the count matches the
+// status chart above. Grouping per satellite and parent major happens in the
+// store, where the hierarchy is already loaded.
+export function satelliteExceptionsByHub({
+  organizationId,
+  mode,
+  carrierId = null,
+  from,
+  to,
+  satelliteIds = [],
+}) {
+  return [
+    {
+      $match: {
+        ...matchFor({ organizationId, mode, carrierId, from, to }),
+        status: { $in: ['exception', 'delayed'] },
+        $or: [{ fromHubId: { $in: satelliteIds } }, { toHubId: { $in: satelliteIds } }],
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        fromHubId: 1,
+        toHubId: 1,
+        status: 1,
+        kind: 1,
+        quantity: 1,
+        createdAt: 1,
+      },
+    },
+    { $sort: { createdAt: -1 } },
+    { $limit: RESULT_LIMITS.satelliteExceptions },
   ];
 }
 

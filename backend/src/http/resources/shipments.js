@@ -38,6 +38,9 @@ export function toShipmentResource(shipment) {
     mode: shipment.mode,
     kind: shipmentKind(shipment),
     orderId: shipment.orderId ? String(shipment.orderId) : null,
+    // I2: a stock transfer leg carries the transfer and hop it belongs to.
+    stockTransferId: shipment.stockTransferId ? String(shipment.stockTransferId) : null,
+    hopIndex: shipment.hopIndex ?? null,
     fromHubId: shipment.fromHubId ? String(shipment.fromHubId) : null,
     toHubId: shipment.toHubId ? String(shipment.toHubId) : null,
     // Workstream N4: a hop larger than the service's capacity leaves as parts,

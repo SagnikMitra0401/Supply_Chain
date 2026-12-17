@@ -8,7 +8,7 @@ import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { createCarrierStore } from '../../src/store/carriers.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -19,13 +19,13 @@ const KOLKATA = { type: 'Point', coordinates: [88.3639, 22.5726] };
 const MUMBAI = { type: 'Point', coordinates: [72.8777, 19.076] };
 
 test('shipment lifecycle, carrier assignment and audit records', { skip: SKIP }, async (t) => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'lifecycle');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);
@@ -471,7 +471,7 @@ test('shipment lifecycle, carrier assignment and audit records', { skip: SKIP },
       server.close((error) => (error ? reject(error) : resolve()));
       server.closeAllConnections();
     });
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await client.close();
   }
 });

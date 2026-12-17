@@ -2,6 +2,7 @@ import { analyticsWindow, countsByStatus, fillThroughputDays } from '../domain/a
 import { SHIPMENT_STATUSES } from '../domain/shipments.js';
 import {
   hubToHubVolumeByPair,
+  satelliteExceptionsByHub,
   shipmentCountsByStatus,
   shipmentThroughputByDay,
 } from '../analytics/pipelines.js';
@@ -92,10 +93,10 @@ export function createAnalyticsStore(db, { now = () => new Date() } = {}) {
       });
 
       if (!organization) {
-        return { pairs: [], coverage: emptyCoverage(), window, now: at };
+        return { pairs: [], satellites: [], coverage: emptyCoverage(), window, now: at };
       }
 
-      const [pairs, hubsWithoutZone, zoneRows, majorRows] = await Promise.all([
+      const [pairs, hubsWithoutZone, zoneRows, majorRows, hubRows] = await Promise.all([
         shipments
           .aggregate(
             hubToHubVolumeByPair({
@@ -108,8 +109,11 @@ export function createAnalyticsStore(db, { now = () => new Date() } = {}) {
             { allowDiskUse: false },
           )
           .toArray(),
+        // A satellite inherits its zone from its parent major, so it is not a
+        // hub without a zone; it has its own gap (hubsWithoutParent) instead.
         hubs.countDocuments({
           organizationId: organization,
+          networkRole: { $ne: 'satellite' },
           $or: [{ networkZoneId: null }, { networkZoneId: { $exists: false } }],
         }),
         networkZones.find({ organizationId: organization }, { projection: { _id: 1 } }).toArray(),
@@ -123,6 +127,19 @@ export function createAnalyticsStore(db, { now = () => new Date() } = {}) {
             { projection: { networkZoneId: 1 } },
           )
           .toArray(),
+        hubs
+          .find(
+            { organizationId: organization },
+            {
+              projection: {
+                name: 1,
+                networkRole: 1,
+                networkZoneId: 1,
+                parentHubId: 1,
+              },
+            },
+          )
+          .toArray(),
       ]);
 
       const zonesWithMajor = new Set(majorRows.map((row) => String(row.networkZoneId)));
@@ -130,9 +147,74 @@ export function createAnalyticsStore(db, { now = () => new Date() } = {}) {
         (zone) => !zonesWithMajor.has(String(zone._id)),
       ).length;
 
+      // N7c: one group per satellite with its parent major. A satellite whose
+      // parent is missing or no longer a major is a coverage gap, not a crash.
+      const hubById = new Map(hubRows.map((hub) => [String(hub._id), hub]));
+      const satelliteRows = hubRows.filter((hub) => hub.networkRole === 'satellite');
+      const groups = new Map(
+        satelliteRows.map((hub) => [
+          String(hub._id),
+          {
+            satelliteHubId: String(hub._id),
+            satelliteHubName: hub.name ?? null,
+            parentHubId: null,
+            parentHubName: null,
+            exceptionCount: 0,
+            delayedCount: 0,
+          },
+        ]),
+      );
+
+      let hubsWithoutParent = 0;
+      for (const hub of satelliteRows) {
+        const group = groups.get(String(hub._id));
+        const parent = hub.parentHubId ? hubById.get(String(hub.parentHubId)) : null;
+        if (!parent || parent.networkRole !== 'major') {
+          hubsWithoutParent += 1;
+          continue;
+        }
+        group.parentHubId = String(parent._id);
+        group.parentHubName = parent.name ?? null;
+      }
+
+      if (satelliteRows.length > 0) {
+        const rows = await shipments
+          .aggregate(
+            satelliteExceptionsByHub({
+              organizationId: organization,
+              mode: filters.mode,
+              carrierId: filters.carrierId,
+              from: window.matchFrom,
+              to: window.matchTo,
+              satelliteIds: satelliteRows.map((hub) => hub._id),
+            }),
+            { allowDiskUse: false },
+          )
+          .toArray();
+
+        for (const row of rows) {
+          // A leg between two satellites would count on both; the hierarchy
+          // forbids that edge, so this stays a pairing with the parent major.
+          for (const end of [row.fromHubId, row.toHubId]) {
+            const group = end ? groups.get(String(end)) : null;
+            if (!group) continue;
+            if (row.status === 'exception') group.exceptionCount += 1;
+            else group.delayedCount += 1;
+          }
+        }
+      }
+
+      const satellites = [...groups.values()].sort(
+        (left, right) =>
+          right.exceptionCount - left.exceptionCount ||
+          right.delayedCount - left.delayedCount ||
+          (left.satelliteHubName ?? '').localeCompare(right.satelliteHubName ?? ''),
+      );
+
       return {
         pairs,
-        coverage: { hubsWithoutZone, zonesWithoutMajor },
+        satellites,
+        coverage: { hubsWithoutZone, zonesWithoutMajor, hubsWithoutParent },
         window,
         now: at,
       };
@@ -141,7 +223,7 @@ export function createAnalyticsStore(db, { now = () => new Date() } = {}) {
 }
 
 function emptyCoverage() {
-  return { hubsWithoutZone: 0, zonesWithoutMajor: 0 };
+  return { hubsWithoutZone: 0, zonesWithoutMajor: 0, hubsWithoutParent: 0 };
 }
 
 function emptyDays(dayKeys) {

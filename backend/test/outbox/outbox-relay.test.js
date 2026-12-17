@@ -5,7 +5,7 @@ import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { createShipmentStore } from '../../src/store/shipments.js';
 import { createOutboxRelay } from '../../src/outbox/relay.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -13,14 +13,14 @@ const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
 const KOLKATA = { type: 'Point', coordinates: [88.3639, 22.5726] };
 const MUMBAI = { type: 'Point', coordinates: [72.8777, 19.076] };
 
-async function setup(label) {
-  const { uri, name } = testDatabase(MONGODB_URI, label);
+async function setup() {
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const auth = createAuthStore(db);
@@ -45,7 +45,7 @@ test(
   'an operator mutation writes exactly one event and one outbox row',
   { skip: SKIP },
   async () => {
-    const { client, db, org, user, shipments } = await setup('outboxpair');
+    const { client, db, org, user, shipments } = await setup();
 
     try {
       const created = await shipments.create({
@@ -77,7 +77,7 @@ test(
   'a transaction failure leaves neither the event nor the outbox row',
   { skip: SKIP },
   async () => {
-    const { client, db, org, user } = await setup('outboxatomic');
+    const { client, db, org, user } = await setup();
 
     try {
       // Force a failure inside the same transaction by making the unique
@@ -118,7 +118,7 @@ test(
   'the relay claims a pending row once, publishes once, and marks it published',
   { skip: SKIP },
   async () => {
-    const { client, db, org, user, shipments } = await setup('relayonce');
+    const { client, db, org, user, shipments } = await setup();
 
     try {
       await shipments.create({
@@ -151,7 +151,7 @@ test(
 );
 
 test('a stale claim is reclaimed and retried', { skip: SKIP }, async () => {
-  const { client, db, org, user, shipments } = await setup('relayreclaim');
+  const { client, db, org, user, shipments } = await setup();
 
   try {
     await shipments.create({
@@ -196,7 +196,7 @@ test(
   'a permanent failure lands in deadLetter after maxAttempts and stops retrying',
   { skip: SKIP },
   async () => {
-    const { client, db, org, user, shipments } = await setup('relaydead');
+    const { client, db, org, user, shipments } = await setup();
 
     try {
       await shipments.create({
@@ -236,7 +236,7 @@ test(
 );
 
 test('two relays racing for one row deliver it only once', { skip: SKIP }, async () => {
-  const { client, db, org, user, shipments } = await setup('relayrace');
+  const { client, db, org, user, shipments } = await setup();
 
   try {
     await shipments.create({

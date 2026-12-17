@@ -14,6 +14,30 @@ import {
 } from './analytics.js';
 
 const SKELETON_HEIGHTS = [38, 62, 45, 80, 54, 70, 33];
+const SATELLITE_PIPELINE = 'satelliteExceptionsByHub';
+
+// One row shape for every ranked list in the drawer: a label, a count, an
+// optional share track and an optional trail. The three charts stay aligned
+// because they share this row.
+function ChartRow({ label, count, trail = null, barWidth = null, tone = null }) {
+  return (
+    <li
+      className={`analytics__status-row analytics__status-row--${
+        barWidth ? 'bar' : 'plain'
+      }`}
+    >
+      {tone ? <span className={`dot tone-${tone}`} aria-hidden="true" /> : null}
+      <span className="analytics__status-label">{label}</span>
+      <span className="analytics__status-count">{count}</span>
+      {barWidth ? (
+        <span className="analytics__status-track" aria-hidden="true">
+          <span className={`analytics__status-fill tone-${tone}`} style={{ width: barWidth }} />
+        </span>
+      ) : null}
+      {trail ? <span className="analytics__status-share">{trail}</span> : null}
+    </li>
+  );
+}
 
 export default function AnalyticsPanel({
   overview,
@@ -40,6 +64,10 @@ export default function AnalyticsPanel({
   const throughputPipeline = throughput?.pipeline ?? 'shipmentThroughputByDay';
   const networkPipeline = network?.pipeline ?? 'hubToHubVolumeByPair';
   const pairs = network?.pairs ?? [];
+  const satellites = network?.satellites ?? [];
+  const satelliteExceptions = satellites.filter(
+    (satellite) => satellite.exceptionCount > 0 || satellite.delayedCount > 0,
+  );
 
   useEffect(() => {
     if (!open) return undefined;
@@ -182,18 +210,14 @@ export default function AnalyticsPanel({
                   ) : (
                     <ul className="analytics__status-list">
                       {rows.map((row) => (
-                        <li key={row.status} className="analytics__status-row">
-                          <span className={`dot tone-${row.tone}`} aria-hidden="true" />
-                          <span className="analytics__status-label">{row.label}</span>
-                          <span className="analytics__status-count">{row.count}</span>
-                          <span className="analytics__status-track" aria-hidden="true">
-                            <span
-                              className={`analytics__status-fill tone-${row.tone}`}
-                              style={{ width: shareLabel(row.share) }}
-                            />
-                          </span>
-                          <span className="analytics__status-share">{shareLabel(row.share)}</span>
-                        </li>
+                        <ChartRow
+                          key={row.status}
+                          tone={row.tone}
+                          label={row.label}
+                          count={row.count}
+                          barWidth={shareLabel(row.share)}
+                          trail={shareLabel(row.share)}
+                        />
                       ))}
                     </ul>
                   )}
@@ -282,25 +306,52 @@ export default function AnalyticsPanel({
                   ) : (
                     <ul className="analytics__status-list">
                       {pairs.map((pair) => (
-                        <li
+                        <ChartRow
                           key={`${pair.fromHubId}-${pair.toHubId}`}
-                          className="analytics__status-row"
-                        >
-                          <span className="analytics__status-label">
-                            {pair.fromHubName ?? 'Unknown hub'} →{' '}
-                            {pair.toHubName ?? 'Unknown hub'}
-                          </span>
-                          <span className="analytics__status-count">{pair.count}</span>
-                          <span className="analytics__status-share">{pair.units} units</span>
-                        </li>
+                          label={`${pair.fromHubName ?? 'Unknown hub'} → ${
+                            pair.toHubName ?? 'Unknown hub'
+                          }`}
+                          count={pair.count}
+                          trail={`${pair.units} units`}
+                        />
                       ))}
                     </ul>
                   )}
 
                   <p className="analytics__axis">
                     Coverage: {network?.coverage?.hubsWithoutZone ?? 0} hub(s) without a zone ·{' '}
-                    {network?.coverage?.zonesWithoutMajor ?? 0} zone(s) without a major
+                    {network?.coverage?.zonesWithoutMajor ?? 0} zone(s) without a major ·{' '}
+                    {network?.coverage?.hubsWithoutParent ?? 0} satellite(s) without a parent
+                    major
                   </p>
+                </figure>
+
+                <figure className="analytics__chart">
+                  <figcaption className="analytics__caption">
+                    <span>Where are satellite legs failing?</span>
+                    <span className="analytics__pipeline">{SATELLITE_PIPELINE}</span>
+                  </figcaption>
+
+                  {satellites.length === 0 ? (
+                    <p className="analytics__empty">No satellite hubs in this network.</p>
+                  ) : satelliteExceptions.length === 0 ? (
+                    <p className="analytics__empty">No satellite exceptions in this range.</p>
+                  ) : (
+                    <ul className="analytics__status-list">
+                      {satelliteExceptions.map((satellite) => (
+                        <ChartRow
+                          key={satellite.satelliteHubId}
+                          label={`${satellite.satelliteHubName ?? 'Unknown satellite'} · ${
+                            satellite.parentHubName
+                              ? `parent ${satellite.parentHubName}`
+                              : 'no parent major'
+                          }`}
+                          count={satellite.exceptionCount}
+                          trail={`exception(s) · ${satellite.delayedCount} delayed`}
+                        />
+                      ))}
+                    </ul>
+                  )}
                 </figure>
               </div>
 

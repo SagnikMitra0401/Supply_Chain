@@ -40,10 +40,9 @@ import ShipmentCreate from './map/ShipmentCreate.jsx';
 import FilterBar from './map/FilterBar.jsx';
 import Header from './shell/Header.jsx';
 import LoginScreen from './session/LoginScreen.jsx';
-import StorageAreaManager from './storageAreas/StorageAreaManager.jsx';
-import InventoryView from './fulfillment/InventoryView.jsx';
 import OrdersView from './fulfillment/OrdersView.jsx';
-import NetworkView from './network/NetworkView.jsx';
+import NetworkWorkspace from './network/NetworkWorkspace.jsx';
+import PortalApp from './portal/PortalApp.jsx';
 import {
   EMPTY_FILTERS,
   activeFilterCount,
@@ -90,6 +89,15 @@ function dedupeEvents(events) {
     seen.add(key);
     return true;
   });
+}
+
+// ADR 0023: a customer membership renders the portal, never the tower. The
+// tower reads would be refused, so they must not be sent either.
+function isCustomerSession(session) {
+  const active = session?.organizations?.find(
+    (organization) => organization.id === session.activeOrganizationId,
+  );
+  return active?.role === 'customer';
 }
 
 export default function App() {
@@ -291,7 +299,9 @@ export default function App() {
       if (response.ok) {
         setSession(response.body);
         setSessionError(null);
-        await Promise.all([refreshCarriers(), refreshHubs(), refreshStorageAreas()]);
+        if (!isCustomerSession(response.body)) {
+          await Promise.all([refreshCarriers(), refreshHubs(), refreshStorageAreas()]);
+        }
         return;
       }
 
@@ -332,7 +342,7 @@ export default function App() {
   }, [searchDraft]);
 
   useEffect(() => {
-    if (!session) {
+    if (!session || isCustomerSession(session)) {
       setShipments([]);
       setShipmentsError(null);
       return undefined;
@@ -356,7 +366,7 @@ export default function App() {
   }, [query, session, pollTick]);
 
   useEffect(() => {
-    if (!session || !viewport) {
+    if (!session || !viewport || isCustomerSession(session)) {
       setMapShipments([]);
       setMapTruncated(false);
       setMapError(null);
@@ -539,7 +549,7 @@ export default function App() {
   }, [analyticsQuery]);
 
   useEffect(() => {
-    if (!session) {
+    if (!session || isCustomerSession(session)) {
       setAnalyticsOverview(null);
       setAnalyticsThroughput(null);
       setAnalyticsNetwork(null);
@@ -581,7 +591,7 @@ export default function App() {
   // Charts carry a generated time; refetch periodically so it does not age
   // silently past the stale threshold.
   useEffect(() => {
-    if (!session) return undefined;
+    if (!session || isCustomerSession(session)) return undefined;
 
     const timer = setInterval(refreshAnalytics, ANALYTICS_REFRESH_MS);
     return () => clearInterval(timer);
@@ -612,7 +622,9 @@ export default function App() {
     setCreateNotice(null);
     setActionNotice(null);
     setMobileView('map');
-    await Promise.all([refreshCarriers(), refreshHubs(), refreshStorageAreas()]);
+    if (!isCustomerSession(response.body)) {
+      await Promise.all([refreshCarriers(), refreshHubs(), refreshStorageAreas()]);
+    }
   };
 
   const handleSignOut = async () => {
@@ -949,10 +961,13 @@ export default function App() {
 
     const hub = hubs.find((entry) => entry.id === updated.toHubId)?.name ?? 'the destination hub';
     const remaining = Number(response.body.remainingParts ?? 0);
+    const isStockTransfer = Boolean(response.body.stockTransferId);
     setActionNotice(
       response.body.hopComplete === false && remaining > 0
         ? `Received ${updated.reference} at ${hub}. ${remaining} part(s) of this hop are still in transit, so the next leg waits.`
-        : `Received ${updated.reference} at ${hub}. Every part has arrived and the next leg is released.`,
+        : isStockTransfer
+          ? `Received ${updated.reference} at ${hub}. Every part has arrived and the stock is booked in.`
+          : `Received ${updated.reference} at ${hub}. Every part has arrived and the next leg is released.`,
     );
     await refreshAnalytics();
     return true;
@@ -995,6 +1010,22 @@ export default function App() {
     );
   }
 
+  // ADR 0023: the portal is a second shell over the same order queue. A
+  // customer membership never renders the tower, so no tower control is shown
+  // to a role the server would refuse.
+  if (activeOrganization?.role === 'customer') {
+    return (
+      <PortalApp
+        session={session}
+        activeOrganization={activeOrganization}
+        readiness={readiness}
+        onSignOut={handleSignOut}
+        onSwitchOrganization={handleSwitchOrganization}
+        switching={switching}
+      />
+    );
+  }
+
   const canMutate = Boolean(activeOrganization && MUTATE_ROLES.has(activeOrganization.role));
   const canWriteCarriers = Boolean(
     activeOrganization && CARRIER_WRITE_ROLES.has(activeOrganization.role),
@@ -1026,7 +1057,6 @@ export default function App() {
         mode={filters.mode}
         pushState={pushState}
         activeView={activeView}
-        storageAreaCount={storageAreas.length}
         onSelectView={setActiveView}
         canCreate={canMutate}
         switching={switching}
@@ -1120,38 +1150,32 @@ export default function App() {
       ) : null}
 
       <main className="workspace" data-view={mobileView}>
-        {activeView === 'storageAreas' ? (
-          <StorageAreaManager
-            storageAreas={storageAreas}
-            hubs={hubs}
-            loading={storageAreasLoading}
-            error={storageAreasError}
-            canManage={canManageStorageAreas}
-            busy={storageAreaBusy}
-            actionError={storageAreaActionError}
-            notice={storageAreaNotice}
-            onCreateStorageArea={handleCreateStorageArea}
-            onUpdateStorageArea={handleUpdateStorageArea}
-            onAddHub={handleAddHubToStorageArea}
-            onRemoveHub={handleRemoveHubFromStorageArea}
-            onRefresh={refreshStorageAreas}
-            migration={storageAreaMigration}
-          />
-        ) : activeView === 'inventory' ? (
-          <InventoryView
-            hubs={hubs}
-            storageAreas={storageAreas}
-            canWrite={canMutate}
-            migration={storageAreaMigration}
-          />
-        ) : activeView === 'orders' ? (
+        {activeView === 'orders' ? (
           <OrdersView
             hubs={hubs}
             canWrite={canMutate}
             allowedModes={session?.allowedModes ?? ['live']}
           />
         ) : activeView === 'network' ? (
-          <NetworkView canWrite={canMutate} />
+          <NetworkWorkspace
+            canWrite={canMutate}
+            hubs={hubs}
+            storageAreas={storageAreas}
+            canManageStorageAreas={canManageStorageAreas}
+            storageAreaState={{
+              loading: storageAreasLoading,
+              error: storageAreasError,
+              busy: storageAreaBusy,
+              actionError: storageAreaActionError,
+              notice: storageAreaNotice,
+              migration: storageAreaMigration,
+            }}
+            onCreateStorageArea={handleCreateStorageArea}
+            onUpdateStorageArea={handleUpdateStorageArea}
+            onAddHubToStorageArea={handleAddHubToStorageArea}
+            onRemoveHubFromStorageArea={handleRemoveHubFromStorageArea}
+            onRefreshStorageAreas={refreshStorageAreas}
+          />
         ) : (
           <>
             <ShipmentList

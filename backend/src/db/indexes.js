@@ -13,6 +13,17 @@ export async function ensureIndexes(db) {
 
   await db.collection('carriers').createIndex({ organizationId: 1, name: 1 });
 
+  // ADR 0023: customer accounts are organization-owned and code-unique. A portal
+  // membership is scoped to exactly one account.
+  await db
+    .collection('customerAccounts')
+    .createIndex({ organizationId: 1, codeNormalized: 1 }, { unique: true });
+  await db.collection('memberships').createIndex({ organizationId: 1, customerAccountId: 1 });
+  // C9: delivery sites are scoped to one account and one is the default.
+  await db
+    .collection('customerAccountAddresses')
+    .createIndex({ organizationId: 1, customerAccountId: 1, isDefault: -1, createdAt: 1 });
+
   // Phase 3 catalogue. SKU is unique per organization (A1).
   await db.collection('products').createIndex({ organizationId: 1, sku: 1 }, { unique: true });
   await db.collection('products').createIndex({ organizationId: 1, categoryId: 1 });
@@ -26,6 +37,9 @@ export async function ensureIndexes(db) {
 
   // ADR 0020: one major hub per network zone, and one zone per hub.
   await db.collection('networkZones').createIndex({ organizationId: 1, name: 1 }, { unique: true });
+  // N7a: a zone boundary is optional; the 2dsphere index serves containment
+  // queries once boundaries become common.
+  await db.collection('networkZones').createIndex({ boundary: '2dsphere' });
   // One index only: MongoDB rejects a second index with the same key pattern but
   // different options, and this partial unique index also serves zone lookups.
   await db.collection('hubs').createIndex(
@@ -75,12 +89,30 @@ export async function ensureIndexes(db) {
     { unique: true, partialFilterExpression: { serialCode: { $type: 'string' } } },
   );
 
+  // C7: one server-side cart per customer account and mode, versioned.
+  await db
+    .collection('carts')
+    .createIndex(
+      { organizationId: 1, customerAccountId: 1, mode: 1 },
+      { unique: true },
+    );
+
   await db
     .collection('customerOrders')
     .createIndex({ organizationId: 1, referenceNormalized: 1 }, { unique: true });
+  // C11: the customer-facing number is unique per organization. Orders made
+  // before the backfill have no number yet, so the index skips missing ones.
+  await db.collection('customerOrders').createIndex(
+    { organizationId: 1, orderNumber: 1 },
+    { unique: true, partialFilterExpression: { orderNumber: { $type: 'string' } } },
+  );
   await db
     .collection('customerOrders')
     .createIndex({ organizationId: 1, status: 1, createdAt: -1 });
+  // Portal reads are always scoped to one customer account.
+  await db
+    .collection('customerOrders')
+    .createIndex({ organizationId: 1, customerAccountId: 1, createdAt: -1 });
   await db.collection('orderLines').createIndex({ organizationId: 1, orderId: 1 });
   // ADR 0022 / N5: the ordered hop plan for an order. `sequence` is unique per
   // order, and every transfer leg points back to the plan that released it.
@@ -108,7 +140,21 @@ export async function ensureIndexes(db) {
   await db.collection('shipments').createIndex({ organizationId: 1, mode: 1, createdAt: -1 });
   await db.collection('shipments').createIndex({ organizationId: 1, kind: 1, status: 1 });
   await db.collection('shipments').createIndex({ organizationId: 1, orderId: 1 });
+  // I2: stock transfer legs point back at their transfer for listing and receipt.
+  await db.collection('shipments').createIndex({ organizationId: 1, stockTransferId: 1 });
   await db.collection('shipments').createIndex({ currentLocation: '2dsphere' });
+
+  // I2 / ADR 0026: stock transfers restock hubs along the hierarchy. One
+  // product per transfer; the reference is unique per organization and mode.
+  await db
+    .collection('stockTransfers')
+    .createIndex({ organizationId: 1, mode: 1, referenceNormalized: 1 }, { unique: true });
+  await db
+    .collection('stockTransfers')
+    .createIndex({ organizationId: 1, mode: 1, createdAt: -1 });
+  await db
+    .collection('stockTransfers')
+    .createIndex({ organizationId: 1, 'hops.fromHubId': 1, 'hops.toHubId': 1 });
 
   await db
     .collection('trackingEvents')

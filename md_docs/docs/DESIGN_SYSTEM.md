@@ -411,3 +411,97 @@ expiry/write-off and return inspection will be added to this inventory in Phase 
   and its tokens here before implementation, per the anti-slop rules.
 - The existing token set is expected to suffice; a new colour or size means a new token with a
   measured contrast value, not a literal.
+
+---
+
+## 11. Customer storefront surface (ADR 0023, C15)
+
+The customer side is a **light storefront**, not the dark operations tower (C15, 2026-12-15).
+It has its own token set in `:root` (`frontend/src/styles.css`); the tower tokens above are
+untouched, and no `.portal` rule reads a `--surface-*`, `--text-*` or `--accent` token.
+Patterns follow published storefronts: Shopify Polaris cards and admin patterns
+(<https://polaris.shopify.com/>), EverShop (<https://evershop.io/>), SparkLayer B2B
+ordering (<https://www.sparklayer.io/>) and Baymard account and order-history guidance
+(<https://baymard.com/research-articles/current-state-accounts-selfservice>).
+
+Tokens (all in `:root`):
+
+| Group | Tokens |
+| --- | --- |
+| Surfaces | `--shop-bg #f4f5f7`, `--shop-surface #ffffff`, `--shop-well #f0f2f5`, `--shop-line #e4e7ec`, `--shop-line-strong #cfd4dc` |
+| Boundary | `--shop-control #7d8799` (inputs, selects, steppers) |
+| Ink | `--shop-ink #101828`, `--shop-ink-2 #475467`, `--shop-ink-3 #667085` |
+| Brand | `--shop-brand #0e7c8a`, `--shop-brand-strong #0a5f6a`, `--shop-brand-wash #e7f5f6`, `--shop-brand-line #bfe3e7`, `--shop-on-brand #ffffff`, `--shop-focus #0e7c8a`, `--shop-danger #b42318` |
+| Pills (bg / ink / line) | good `#e8f6ee` / `#126b45` / `#b7e2cd`; warn `#fff3df` / `#8a5300` / `#f0cf98`; bad `#fdecea` / `#a1261b` / `#f2b5ae`; info `#e8f1fd` / `#1d4f91` / `#b9d2f4`; neutral `#f0f2f5` / `#475467` / `#dfe3e8` |
+| Tiles | `--shop-tile-1..4` with a matching `-ink` for product artwork |
+| Elevation | `--shop-shadow-card`, `--shop-shadow-float` |
+| Radius | `--shop-radius-card 16px`, `--shop-radius-control 10px`, `--shop-radius-thumb 12px`, `--shop-radius-pill 999px` |
+| Type | `--font-portal-display 28px`, `-h1 22px`, `-h2 18px`, `-title 15px`, `-body 14px`, `-small 13px`, `-caption 12px` |
+
+Contrast (WCAG 2.1, measured):
+
+| Pair | Ratio |
+| --- | --- |
+| `--shop-ink` on `--shop-surface` | 17.75 |
+| `--shop-ink-2` on `--shop-surface` | 7.69 |
+| `--shop-ink-2` on `--shop-bg` | 7.05 |
+| `--shop-ink-3` on `--shop-surface` | 4.97 |
+| `--shop-ink-3` on `--shop-bg` | 4.56 |
+| `--shop-on-brand` on `--shop-brand` | 4.92 |
+| `--shop-brand-strong` on `--shop-brand-wash` | 6.57 |
+| `--shop-brand-strong` on `--shop-surface` | 7.35 |
+| `--shop-control` on `--shop-surface` (boundary, not text) | 3.62 |
+| good ink on good wash | 5.86 |
+| warn ink on warn wash | 5.77 |
+| bad ink on bad wash | 6.54 |
+| info ink on info wash | 7.15 |
+| neutral ink on neutral wash | 6.85 |
+| tile ink on its tile | 6.57 (tone 1), 6.63 (tone 2), 7.15 (tone 3), 9.16 (tone 4) |
+
+Rules:
+
+- **Shell.** Sticky white top bar (`--shop-surface`, 68 px) with the brand mark, shop name
+  and "Supply store"; one `<nav>` with Shop, Cart (unit badge only), Orders and Account,
+  marked with `aria-current="page"`. At ≤900 px the nav becomes a fixed bottom
+  bar and the header keeps brand, account picker and avatar. Content max width 1200 px,
+  24 px side padding.
+- **Shop.** Tinted hero with the chosen delivery site (`Delivery address` select), a
+  client-side search over name and SKU, and a card grid (`auto-fill`, 240 px minimum; two
+  columns at ≤640 px). Product artwork is a flat tile drawn by `ProductArt`: a tint from
+  `productTone` (4 tones) and a line glyph from `productGlyph` (`valve`, `gasket`, `roll`,
+  `fitting`, `box`), both derived from name and SKU, because the demo catalogue has no
+  photos. A card carries the name, one availability pill, `SKU · unit`, and either
+  **Add to cart** or the quantity stepper in its place.
+- **Cart.** Line cards with artwork, stepper and remove. **Save cart** stays an explicit
+  step (C7 cart versioning). The summary card (sticky above 960 px) holds line and unit
+  totals, the site select, the **Check delivery** result (green covered note or amber
+  uncovered note), the optional reference and **Place order**. No payment step is shown.
+- **Orders.** Order cards (order number, stage pill, placed time, lines, units, estimate,
+  **View details**). The detail replaces the list inside Orders: one **Track** card with
+  the estimate ("Estimated …") and its basis sentence, the next-step sentence (amber when
+  delayed), "Latest update: …", the progress bar, the six-stage tracker with times and,
+  when cancelled, the cancel entry with its reason and note; Items with **Order again**;
+  Shipments; Deliver-to; Cancel (only until a leg moves). There is no second history
+  card: the tracker is the one milestone list. An open order refreshes every 30 s while
+  the tab is visible, with no banner if a refresh fails. **All orders** returns.
+- **Account.** Profile card (initials avatar, customer code, contacts, site, email, service
+  status) and a column with saved addresses (Default pill or Use as default) and the add
+  address form.
+- **Cart bar.** While the cart has units and the cart page is closed, a dark pill bar
+  (`--shop-ink`, 680 px max) shows units and **Review cart**; at ≤900 px it sits above the
+  bottom nav. Body padding reserves its height.
+- **Feedback and states.** Errors render in a bad-wash banner (`role="alert"`), notices in
+  an info-wash banner (`role="status"`); no toast, no modal. Empty states are dashed cards
+  with one action (catalogue, search, cart, orders, addresses). Loading uses text.
+- **Customer boundary.** No hub name, storage area, stock figure or internal code ever
+  appears.
+- **Focus and controls.** 2 px `--shop-focus` outline, 2 px offset; the search input takes
+  its ring from `:focus-within` on the pill. `.portal input, .portal select` override the
+  tower dark input style; `.portal` sets `color-scheme: light`.
+- **Type and spacing.** Only `--font-portal-*` sizes; no 10 px padding, margin or gap;
+  one uppercase micro label (`.shop__deliver-label`); page titles need no eyebrow text.
+- **Proof.** `frontend/test/design/{contrast,typography}.test.js`,
+  `frontend/test/portal/portalState.test.js`, `frontend/test/components/portalApp.test.jsx`,
+  screenshots `screenshots/c15-*.png`.
+
+Dark tower surfaces above this section are unchanged.

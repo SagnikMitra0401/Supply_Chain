@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  acceptOrder,
   allocateOrder,
   cancelOrder,
+  createCustomerAccount,
   createOrder,
   createTransportService,
+  declineOrder,
   dispatchOrder,
   errorMessage,
   getOrderJourney,
+  getOrderRoutePlan,
+  listCustomerAccounts,
   listOrders,
   listNetwork,
   listProducts,
@@ -22,7 +27,10 @@ import {
   networkHubIndex,
   placeLabel,
   queueRoute,
+  routePlanChain,
+  routePlanNextHop,
   routeSources,
+  zoneBasisLabel,
 } from './orderRoute.js';
 
 // Re-allocating is only meaningful while something is still unallocated;
@@ -50,6 +58,20 @@ const EMPTY_SERVICE = {
 function OrderStateChip({ order }) {
   const state = orderState(order.status, order.progress?.stage);
   return <span className={`chip chip--${state.tone}`}>{state.label}</span>;
+}
+
+// C14: a cancelled order states why in the queue and in the detail, so support
+// does not need the audit log. A declined portal order uses its decline reason.
+function cancellationLine(order) {
+  if (order.cancellation?.reasonLabel) {
+    return `Cancelled: ${order.cancellation.reasonLabel}${
+      order.cancellation.note ? ` — ${order.cancellation.note}` : ''
+    }`;
+  }
+  if (order.status === 'cancelled' && order.acceptance?.state === 'declined') {
+    return `Cancelled: Declined — ${order.acceptance.reason ?? 'no reason given'}`;
+  }
+  return null;
 }
 
 // A hop can leave as several legs when the service's capacity is smaller than
@@ -143,7 +165,22 @@ export default function OrdersView({
   const [networkError, setNetworkError] = useState(null);
   const [journey, setJourney] = useState(null);
   const [journeyError, setJourneyError] = useState(null);
+  // N8: the planned hub chain, read before anything moves.
+  const [routePlan, setRoutePlan] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
+  // C3: the queue answers "what needs a decision", "everything" and "who are
+  // these orders from" without a second top-level tab.
+  const [queueTab, setQueueTab] = useState('all');
+  const [customers, setCustomers] = useState([]);
+  const [customerForm, setCustomerForm] = useState({
+    code: '',
+    name: '',
+    address: '',
+    latitude: '',
+    longitude: '',
+  });
+  const [customerBusy, setCustomerBusy] = useState(false);
+  const [declineReason, setDeclineReason] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
   const [serviceForm, setServiceForm] = useState(EMPTY_SERVICE);
   const [destination, setDestination] = useState(null);
@@ -153,6 +190,8 @@ export default function OrdersView({
 
   const selected = orders.find((order) => order.id === selectedId) ?? null;
   const legs = selected?.shipments ?? [];
+  const pendingOrders = orders.filter((order) => order.acceptance?.state === 'pending');
+  const visibleOrders = queueTab === 'incoming' ? pendingOrders : orders;
   // ADR 0022 §3: a hub is read with its zone, in the queue as well as in the
   // order detail, so a cross-zone order is recognisable without opening it.
   // The labels come from the network overview, which is the geographic network
@@ -160,12 +199,13 @@ export default function OrdersView({
   const hubById = useMemo(() => networkHubIndex(network, hubs), [network, hubs]);
 
   const refresh = useCallback(async () => {
-    const [productResponse, orderResponse, serviceResponse, networkResponse] =
+    const [productResponse, orderResponse, serviceResponse, networkResponse, customerResponse] =
       await Promise.all([
         listProducts(),
         listOrders(),
         listTransportServices(),
         listNetwork(),
+        listCustomerAccounts(),
       ]);
     if (!productResponse.ok) {
       setError(errorMessage(productResponse));
@@ -178,6 +218,7 @@ export default function OrdersView({
 
     setProducts(productResponse.body?.products ?? []);
     setOrders(orderResponse.body?.orders ?? []);
+    setCustomers(customerResponse.ok ? (customerResponse.body?.customerAccounts ?? []) : []);
     setServices(serviceResponse.ok ? (serviceResponse.body?.services ?? []) : []);
     setNetwork(
       networkResponse.ok
@@ -204,12 +245,17 @@ export default function OrdersView({
     if (!selectedId) {
       setJourney(null);
       setJourneyError(null);
+      setRoutePlan(null);
       return undefined;
     }
     let cancelled = false;
     (async () => {
-      const response = await getOrderJourney(selectedId);
+      const [response, planResponse] = await Promise.all([
+        getOrderJourney(selectedId),
+        getOrderRoutePlan(selectedId),
+      ]);
       if (cancelled) return;
+      setRoutePlan(planResponse.ok ? (planResponse.body?.routePlan ?? null) : null);
       if (!response.ok) {
         setJourneyError(errorMessage(response));
         return;
@@ -431,6 +477,86 @@ export default function OrdersView({
     }
   };
 
+  // C1: a customer account must exist before a portal user can order. The form is
+  // small on purpose; contacts and the saved address stay on the account.
+  const submitCustomer = async (event) => {
+    event.preventDefault();
+    setCustomerBusy(true);
+    setError(null);
+    setNotice(null);
+
+    // The API needs a GeoJSON point, not just a label. Latitude and longitude
+    // are entered as numbers and converted once here.
+    const latitude = customerForm.latitude.trim();
+    const longitude = customerForm.longitude.trim();
+    let defaultDestination = null;
+
+    if (latitude || longitude) {
+      const lat = Number(latitude);
+      const lon = Number(longitude);
+      if (!latitude || !longitude || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+        setCustomerBusy(false);
+        setError('Set both latitude and longitude, or leave both empty.');
+        return;
+      }
+      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        setCustomerBusy(false);
+        setError('Latitude must be between -90 and 90 and longitude between -180 and 180.');
+        return;
+      }
+      defaultDestination = {
+        point: pointFromLatLng({ lat, lng: lon }),
+        label: customerForm.address.trim() || null,
+      };
+    }
+
+    const response = await createCustomerAccount({
+      code: customerForm.code,
+      name: customerForm.name,
+      defaultDestination,
+    });
+    setCustomerBusy(false);
+
+    if (!response.ok) {
+      setError(errorMessage(response));
+      return;
+    }
+
+    setNotice(`Customer ${response.body.name} (${response.body.code}) added.`);
+    setCustomerForm({ code: '', name: '', address: '', latitude: '', longitude: '' });
+    await refresh();
+  };
+
+  // ADR 0023: a portal order is a request. Accept runs the same allocation the
+  // operator would run; decline records the reason and cancels the request.
+  const decide = async (orderId, decision) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response =
+        decision === 'accept'
+          ? await acceptOrder(orderId)
+          : await declineOrder(orderId, declineReason);
+
+      if (!response.ok) {
+        setError(errorMessage(response));
+        return;
+      }
+
+      setNotice(
+        decision === 'accept'
+          ? `Accepted ${response.body.reference}; allocation ran with the recorded hub reason.`
+          : `Declined ${response.body.reference}. The customer sees the order as cancelled.`,
+      );
+      setDeclineReason('');
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="fulfillment" aria-label="Orders">
       <header className="fulfillment__head">
@@ -442,6 +568,25 @@ export default function OrdersView({
           </p>
         </div>
       </header>
+
+      <div className="fulfillment__subtabs" role="tablist" aria-label="Order queue">
+        {[
+          { id: 'incoming', label: `Incoming${pendingOrders.length > 0 ? ` ${pendingOrders.length}` : ''}` },
+          { id: 'all', label: 'All orders' },
+          { id: 'customers', label: 'Customers' },
+        ].map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="tab"
+            aria-selected={queueTab === entry.id}
+            className="fulfillment__subtab"
+            onClick={() => setQueueTab(entry.id)}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
 
       {error ? (
         <p className="feedback feedback--error" role="alert">
@@ -621,11 +766,107 @@ export default function OrdersView({
             </p>
           ) : null}
 
-          {orders.length === 0 ? (
-            <p className="detail__empty">No orders yet.</p>
+          {queueTab === 'customers' ? (
+            <>
+              <form
+                className="fulfillment__form"
+                aria-label="Add a customer account"
+                onSubmit={submitCustomer}
+              >
+                <label className="field">
+                  <span>Code</span>
+                  <input
+                    value={customerForm.code}
+                    onChange={(event) =>
+                      setCustomerForm((previous) => ({ ...previous, code: event.target.value }))
+                    }
+                    placeholder="ACME"
+                    maxLength={32}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Customer name</span>
+                  <input
+                    value={customerForm.name}
+                    onChange={(event) =>
+                      setCustomerForm((previous) => ({ ...previous, name: event.target.value }))
+                    }
+                    placeholder="Acme Retail"
+                    maxLength={120}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Delivery address label</span>
+                  <input
+                    value={customerForm.address}
+                    onChange={(event) =>
+                      setCustomerForm((previous) => ({ ...previous, address: event.target.value }))
+                    }
+                    placeholder="Acme Kolkata store"
+                  />
+                </label>
+                <label className="field fulfillment__qty">
+                  <span>Latitude</span>
+                  <input
+                    value={customerForm.latitude}
+                    inputMode="decimal"
+                    onChange={(event) =>
+                      setCustomerForm((previous) => ({ ...previous, latitude: event.target.value }))
+                    }
+                    placeholder="22.5726"
+                  />
+                </label>
+                <label className="field fulfillment__qty">
+                  <span>Longitude</span>
+                  <input
+                    value={customerForm.longitude}
+                    inputMode="decimal"
+                    onChange={(event) =>
+                      setCustomerForm((previous) => ({ ...previous, longitude: event.target.value }))
+                    }
+                    placeholder="88.3639"
+                  />
+                </label>
+                <button type="submit" className="btn btn--sm" disabled={customerBusy}>
+                  Add customer
+                </button>
+              </form>
+
+              {customers.length === 0 ? (
+              <p className="detail__empty">
+                No customer accounts yet. An operations manager creates one before a portal user
+                can order.
+              </p>
+            ) : (
+              <ul className="fulfillment__allocations">
+                {customers.map((customer) => (
+                  <li key={customer.id} className="fulfillment__allocation">
+                    <div>
+                      <strong>{customer.name}</strong>
+                      <span className="fulfillment__muted">
+                        {' '}
+                        · {customer.code} · {customer.status} · {customer.contacts.length} contact(s)
+                      </span>
+                    </div>
+                    <p className="fulfillment__reason">
+                      {customer.defaultDestination?.label ?? 'No delivery address saved'}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              )}
+            </>
+          ) : visibleOrders.length === 0 ? (
+            <p className="detail__empty">
+              {queueTab === 'incoming'
+                ? 'No portal order is waiting for a decision.'
+                : 'No orders yet.'}
+            </p>
           ) : (
             <ul className="fulfillment__orders-list">
-              {orders.map((order) => (
+              {visibleOrders.map((order) => (
                 <li key={order.id}>
                   <button
                     type="button"
@@ -637,7 +878,12 @@ export default function OrdersView({
                     onClick={() => setSelectedId(order.id)}
                   >
                     <span className="fulfillment__order-line">
-                      <span className="fulfillment__order-ref">{order.reference}</span>
+                      <span className="fulfillment__order-ref">
+                        {order.orderNumber ?? order.reference}
+                      </span>
+                      {order.orderNumber ? (
+                        <span className="fulfillment__muted">{order.reference}</span>
+                      ) : null}
                       <OrderStateChip order={order} />
                       {order.progress ? (
                         <span className="fulfillment__muted">{order.progress.percent}%</span>
@@ -647,6 +893,11 @@ export default function OrdersView({
                     <span className="fulfillment__order-route">
                       {queueRoute(order, hubById)}
                     </span>
+                    {cancellationLine(order) ? (
+                      <span className="fulfillment__order-reason">
+                        {cancellationLine(order)}
+                      </span>
+                    ) : null}
                   </button>
                 </li>
               ))}
@@ -778,6 +1029,26 @@ export default function OrdersView({
           <div className="fulfillment__subhead-row">
             <h3 className="fulfillment__subhead">{selected.reference}</h3>
             <div className="fulfillment__actions">
+              {selected.acceptance?.state === 'pending' && canWrite ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    disabled={busy}
+                    onClick={() => decide(selected.id, 'accept')}
+                  >
+                    Accept order
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busy || declineReason.trim().length === 0}
+                    onClick={() => decide(selected.id, 'decline')}
+                  >
+                    Decline order
+                  </button>
+                </>
+              ) : null}
               <button
                 type="button"
                 className="btn btn--sm"
@@ -823,6 +1094,20 @@ export default function OrdersView({
               <dt>Destination</dt>
               <dd>{selected.destination?.label ?? '—'}</dd>
             </div>
+            {cancellationLine(selected) ? (
+              <div className="facts__row">
+                <dt>Cancellation</dt>
+                <dd>
+                  {cancellationLine(selected)}
+                  {selected.cancellation?.at ? (
+                    <span className="fulfillment__muted">
+                      {' '}
+                      · {dueLabel(selected.cancellation.at)}
+                    </span>
+                  ) : null}
+                </dd>
+              </div>
+            ) : null}
             <div className="facts__row">
               <dt>Mode</dt>
               <dd>{selected.mode}</dd>
@@ -839,6 +1124,26 @@ export default function OrdersView({
               </dd>
             </div>
           </div>
+
+          {selected.acceptance?.state === 'pending' ? (
+            <div className="fulfillment__decision">
+              <p className="fulfillment__muted">
+                Placed by{' '}
+                {customers.find((customer) => customer.id === selected.customerAccountId)?.name ??
+                  'a customer'}{' '}
+                in the portal. Accept runs allocation; decline needs a reason and cancels the
+                request.
+              </p>
+              <label className="field">
+                <span>Decline reason</span>
+                <input
+                  value={declineReason}
+                  onChange={(event) => setDeclineReason(event.target.value)}
+                  maxLength={500}
+                />
+              </label>
+            </div>
+          ) : null}
 
           <h4 className="fulfillment__subhead">Journey</h4>
           {journeyError ? (
@@ -887,8 +1192,32 @@ export default function OrdersView({
                   </div>
                   <div className="facts__row">
                     <dt>Destination zone</dt>
-                    <dd>{destinationZoneLabel(journey.route.destinationZone)}</dd>
+                    <dd>
+                      {destinationZoneLabel(journey.route.destinationZone)}
+                      {zoneBasisLabel(journey.route.zoneBasis)
+                        ? ` · ${zoneBasisLabel(journey.route.zoneBasis)}`
+                        : ''}
+                    </dd>
                   </div>
+                </div>
+              ) : null}
+
+              {routePlan ? (
+                <div className="facts">
+                  <div className="facts__row">
+                    <dt>Route plan</dt>
+                    <dd>
+                      {routePlan.hops.length > 0
+                        ? routePlanChain(routePlan.hops).join(' → ')
+                        : (routePlan.message ?? 'No route to plan yet.')}
+                    </dd>
+                  </div>
+                  {routePlan.hops.length > 0 ? (
+                    <div className="facts__row">
+                      <dt>Next hop</dt>
+                      <dd>{routePlanNextHop(routePlan.hops)}</dd>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 

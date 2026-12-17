@@ -23,6 +23,7 @@
 | `WORKSTREAM_PHASE2_BUILD.md` | Phase 2 build plan, frozen contracts and lane ownership (delivered) |
 | `WORKSTREAM_PHASE3_BUILD.md` | Phase 3 fulfillment build plan (N1–N3 delivered; remaining scope in the Phase 3.5/3.6 plan) |
 | `WORKSTREAM_PHASE3_5_NETWORK.md` | **Current** network zones, transport services and order-journey plan; ordered slices N1–N8 and phase-coverage matrix |
+| `WORKSTREAM_INVENTORY_NETWORK.md` | **Current** inventory-network plan: one stock pool across hubs and zones; slices I1–I6 (I1 and I2 delivered) |
 | `HANDOFF_PHASE3_5_NEXT.md` | Copy-paste hand-off prompt for the next agent (N5 delivered; next is N4 capacity split, then N7) |
 | `docs/REQUIREMENTS.md` | Functional requirements and measurable quality requirements |
 | `docs/ARCHITECTURE.md` | System boundaries, components, deployment shape and key flows |
@@ -37,7 +38,7 @@
 | `docs/ROADMAP.md` | Delivery phases and definition of done |
 | `docs/DESIGN_SYSTEM.md` | Visual language and interaction consistency |
 | `docs/DESIGN_GAPS.md` | Living design gap register with owners, criteria and status |
-| `docs/adr/` | Architecture Decision Records (`0001`–`0022`); one file per material decision |
+| `docs/adr/` | Architecture Decision Records (`0001`–`0026`); one file per material decision |
 | `docs/RESEARCH_REFERENCES.md` | Official documentation and external references checked during planning |
 
 ## Fulfillment re-plan (2026-12-06)
@@ -54,6 +55,7 @@ implementing Phase 2 onward, read these decisions:
 - ADR 0020 — geographic zones, one major per zone, minors inside coverage, satellites.
 - ADR 0021 — transport services catalogue, order service level, promised-time basis.
 - ADR 0022 — the order journey is derived (stages, percent, legs), including hub-to-hub legs.
+- ADR 0026 — stock transfers execute network replenishment along the hierarchy edges, with immediate departure and the shared receive gate.
 
 ## Phase 2 build decisions (2026-12-06)
 

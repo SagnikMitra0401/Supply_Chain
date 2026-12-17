@@ -7,7 +7,7 @@ import { createLogger } from '../../src/lib/logger.js';
 import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -15,14 +15,14 @@ const PASSWORD = 'correct horse battery staple';
 const CLIENT_ORIGIN = 'http://localhost:5173';
 const MUMBAI = { type: 'Point', coordinates: [72.8777, 19.076] };
 
-async function runWithConfig(t, label, configOverrides, run) {
-  const { uri, name } = testDatabase(MONGODB_URI, label);
+async function runWithConfig(t, configOverrides, run) {
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);
@@ -89,7 +89,7 @@ async function runWithConfig(t, label, configOverrides, run) {
       server.close((error) => (error ? reject(error) : resolve()));
       server.closeAllConnections();
     });
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await client.close();
   }
 }
@@ -98,7 +98,7 @@ test(
   'allowedModes reports live and simulation when the server permits it',
   { skip: SKIP },
   async (t) => {
-    await runWithConfig(t, 'modeson', { allowSimulation: true }, async ({ call, signIn }) => {
+    await runWithConfig(t, { allowSimulation: true }, async ({ call, signIn }) => {
       const login = await signIn('viewer@session.test');
       assert.deepEqual(login.body.allowedModes, ['live', 'simulation']);
 
@@ -113,7 +113,7 @@ test(
   'allowedModes reports live only when the server disables simulation',
   { skip: SKIP },
   async (t) => {
-    await runWithConfig(t, 'modesoff', { allowSimulation: false }, async ({ call, signIn }) => {
+    await runWithConfig(t, { allowSimulation: false }, async ({ call, signIn }) => {
       const login = await signIn('viewer@session.test');
       assert.deepEqual(login.body.allowedModes, ['live']);
 
@@ -125,7 +125,7 @@ test(
 );
 
 test('hub routes list and create with the right permissions', { skip: SKIP }, async (t) => {
-  await runWithConfig(t, 'hubs', { allowSimulation: true }, async ({ base, call, signIn, db }) => {
+  await runWithConfig(t, { allowSimulation: true }, async ({ base, call, signIn, db }) => {
     const admin = await signIn('admin@session.test');
     const viewer = await signIn('viewer@session.test');
 

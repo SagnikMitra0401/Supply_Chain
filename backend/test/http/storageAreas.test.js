@@ -7,7 +7,7 @@ import { createLogger } from '../../src/lib/logger.js';
 import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -18,13 +18,13 @@ const KOLKATA = { type: 'Point', coordinates: [88.3639, 22.5726] };
 // ADR 0019: storage areas are organization-owned with a company-chosen name and optional
 // capacity; hubs join a storage area rather than owning it.
 test('organization-owned storage areas and hub membership', { skip: SKIP }, async (t) => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'storageareas');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);
@@ -317,13 +317,13 @@ test('organization-owned storage areas and hub membership', { skip: SKIP }, asyn
 // N6 guard: a database that has not run the migration still holds `zones`. The API
 // must name that state instead of returning an empty list that looks like lost data.
 test('a database with legacy zone collections reports the migration', { skip: SKIP }, async () => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'storageareaslegacy');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);

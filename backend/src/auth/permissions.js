@@ -10,6 +10,11 @@ export const PERMISSIONS = Object.freeze({
   HUB_WRITE: 'hub.write',
   INVENTORY_WRITE: 'inventory.write',
   ORDER_WRITE: 'order.write',
+  // ADR 0023: the customer portal is a separate identity with its own scope.
+  CUSTOMER_READ: 'customer.read',
+  CUSTOMER_WRITE: 'customer.write',
+  ORDER_PLACE: 'order.place',
+  PORTAL_READ: 'portal.read',
   STORAGE_AREA_READ: 'storage_area.read',
   STORAGE_AREA_WRITE: 'storage_area.write',
   MEMBER_MANAGE: 'member.manage',
@@ -23,6 +28,8 @@ export const ROLES = Object.freeze({
   OPS_MANAGER: 'ops_manager',
   DISPATCHER: 'dispatcher',
   VIEWER: 'viewer',
+  // A customer portal user: only their own orders, never the control tower.
+  CUSTOMER: 'customer',
 });
 
 const READ_ONLY = [PERMISSIONS.SHIPMENT_READ, PERMISSIONS.ANALYTICS_READ, PERMISSIONS.STORAGE_AREA_READ];
@@ -45,6 +52,8 @@ const MATRIX = Object.freeze({
     PERMISSIONS.ORDER_WRITE,
     PERMISSIONS.STORAGE_AREA_WRITE,
     PERMISSIONS.AUDIT_READ,
+    PERMISSIONS.CUSTOMER_READ,
+    PERMISSIONS.CUSTOMER_WRITE,
   ]),
   [ROLES.DISPATCHER]: new Set([
     ...READ_ONLY,
@@ -56,8 +65,12 @@ const MATRIX = Object.freeze({
     PERMISSIONS.INVENTORY_WRITE,
     PERMISSIONS.ORDER_WRITE,
     PERMISSIONS.STORAGE_AREA_WRITE,
+    PERMISSIONS.CUSTOMER_READ,
   ]),
   [ROLES.VIEWER]: new Set(READ_ONLY),
+  // No shipment, hub, stock or analytics read: the portal endpoints are the only
+  // surface this identity can reach, and they filter by its own account.
+  [ROLES.CUSTOMER]: new Set([PERMISSIONS.ORDER_PLACE, PERMISSIONS.PORTAL_READ]),
 });
 
 const NO_PERMISSIONS = new Set();

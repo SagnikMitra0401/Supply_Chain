@@ -60,9 +60,25 @@ const api = vi.hoisted(() => {
     },
   }));
 
+  // The route plan read is exposed so a test can answer with the long road.
+  const routePlan = vi.fn(async (orderId) => ({
+    ok: true,
+    status: 200,
+    body: {
+      routePlan: {
+        orderId,
+        zoneBasis: 'nearestMajor',
+        reason: null,
+        message: null,
+        hops: [],
+      },
+    },
+  }));
+
   return {
     orders,
     journey,
+    routePlan,
     listOrders: vi.fn(async () => ({ ok: true, status: 200, body: { orders } })),
     listNetwork: vi.fn(async () => ({
       ok: true,
@@ -84,14 +100,22 @@ const api = vi.hoisted(() => {
 });
 
 vi.mock('../../src/api/client.js', () => ({
+  acceptOrder: vi.fn(),
   allocateOrder: vi.fn(),
   cancelOrder: vi.fn(),
   createOrder: vi.fn(),
   createTransportService: vi.fn(),
+  declineOrder: vi.fn(),
   dispatchOrder: vi.fn(),
   errorMessage: (result) => result?.body?.error?.message ?? 'The request could not be completed.',
   getOrderJourney: api.journey,
+  getOrderRoutePlan: api.routePlan,
   listOrders: api.listOrders,
+  listCustomerAccounts: vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    body: { customerAccounts: [] },
+  })),
   listNetwork: api.listNetwork,
   listProducts: vi.fn(async () => ({
     ok: true,
@@ -133,6 +157,45 @@ describe('order queue route labels', () => {
 
     expect(within(panel).getByText('Pune Major (West) → Nashik Minor (West)')).toBeTruthy();
     expect(within(panel).getByText('Not allocated yet')).toBeTruthy();
+  });
+
+  it('C14: shows why a cancelled order stopped in the queue and the detail', async () => {
+    const cancelled = {
+      id: 'ord-3',
+      orderNumber: 'ORD-2026-000003',
+      reference: 'ORD-3',
+      status: 'cancelled',
+      mode: 'live',
+      serviceLevel: 'standard',
+      transportServiceId: null,
+      progress: null,
+      destination: { label: 'Nashik customer', point: [73.79, 19.99] },
+      lines: [{ id: 'l3', productId: 'p1', sku: 'SKU-1', quantity: 1, allocatedQuantity: 0 }],
+      allocations: [],
+      shipments: [],
+      cancellation: {
+        reasonCode: 'wrong_items',
+        reasonLabel: 'Wrong items or quantities',
+        note: 'Sent twice',
+        by: 'user-1',
+        at: '2026-12-15T10:00:00.000Z',
+      },
+    };
+    api.listOrders.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { orders: [...api.orders, cancelled] },
+    });
+
+    renderOrders();
+    const panel = await queue();
+    const line = 'Cancelled: Wrong items or quantities — Sent twice';
+    expect(within(panel).getByText(line)).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole('button', { name: /ORD-3/ }));
+    const detail = await screen.findByLabelText('Selected order');
+    expect(within(detail).getByText(line)).toBeTruthy();
+    expect(within(detail).getByText('Cancellation')).toBeTruthy();
   });
 
   it('warns that zones are missing when the network read fails', async () => {
@@ -180,6 +243,76 @@ describe('order queue route labels', () => {
     const detail = await screen.findByLabelText('Selected order');
     expect(within(detail).getByRole('heading', { name: 'Order legs' })).toBeTruthy();
     expect(within(detail).getByText('ORD-1-T1')).toBeTruthy();
+  });
+
+  it('names the whole planned road before any leg exists', async () => {
+    api.routePlan.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: {
+        routePlan: {
+          orderId: 'ord-1',
+          zoneBasis: 'nearestMajor',
+          reason: null,
+          message: null,
+          hops: [
+            {
+              hopIndex: 0,
+              hopCount: 4,
+              kind: 'transfer',
+              status: 'planned',
+              quantity: 10,
+              fromHub: { name: 'Coimbatore Minor', zoneName: 'Tamil Nadu' },
+              toHub: { name: 'Chennai Major', zoneName: 'Tamil Nadu' },
+            },
+            {
+              hopIndex: 1,
+              hopCount: 4,
+              kind: 'transfer',
+              status: 'planned',
+              quantity: 10,
+              fromHub: { name: 'Chennai Major', zoneName: 'Tamil Nadu' },
+              toHub: { name: 'Kolkata Major', zoneName: 'West Bengal' },
+            },
+            {
+              hopIndex: 2,
+              hopCount: 4,
+              kind: 'transfer',
+              status: 'planned',
+              quantity: 10,
+              fromHub: { name: 'Kolkata Major', zoneName: 'West Bengal' },
+              toHub: { name: 'Durgapur Minor', zoneName: 'West Bengal' },
+            },
+            {
+              hopIndex: 3,
+              hopCount: 4,
+              kind: 'delivery',
+              status: 'planned',
+              quantity: 10,
+              fromHub: { name: 'Durgapur Minor', zoneName: 'West Bengal' },
+              toHub: null,
+            },
+          ],
+        },
+      },
+    });
+
+    renderOrders();
+    const panel = await queue();
+    fireEvent.click(within(panel).getByRole('button', { name: /ORD-1/ }));
+
+    const detail = await screen.findByLabelText('Selected order');
+    await waitFor(() => {
+      const row = within(detail).getByText('Route plan').closest('.facts__row');
+      expect(row.textContent).toContain(
+        'Coimbatore Minor (Tamil Nadu) → Chennai Major (Tamil Nadu) → Kolkata Major (West Bengal) → Durgapur Minor (West Bengal) → customer',
+      );
+    });
+    expect(
+      within(detail).getByText(
+        'Coimbatore Minor (Tamil Nadu) → Chennai Major (Tamil Nadu) · planned · 10 units',
+      ),
+    ).toBeTruthy();
   });
 
   it('shows each leg as one row with its hop, part and route', async () => {

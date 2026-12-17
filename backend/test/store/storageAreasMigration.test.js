@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MongoClient, ObjectId } from 'mongodb';
 import { migrateStorageAreas } from '../../src/db/migrations/storageAreas.js';
 import { foldByKey } from '../../src/domain/stockFold.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -18,13 +18,13 @@ function totals(rows) {
 }
 
 test('N6 migration renames storage zones without changing the ledger', { skip: SKIP }, async () => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'n6');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
 
   const org = new ObjectId();
   const hub = new ObjectId();
@@ -130,20 +130,20 @@ test('N6 migration renames storage zones without changing the ledger', { skip: S
   assert.equal(again.plan.length, 0);
   assert.equal(again.fields.length, 0);
 
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await client.close();
 });
 
 // The API creates `storageAreas` (and its indexes) when it starts, so the target
 // exists before any migration runs. That case must merge, not strand the data.
 test('N6 migration merges into target collections the app already created', { skip: SKIP }, async () => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'n6merge');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
 
   const org = new ObjectId();
   const hub = new ObjectId();
@@ -210,6 +210,6 @@ test('N6 migration merges into target collections the app already created', { sk
   const again = await migrateStorageAreas(db, { apply: true });
   assert.equal(again.plan.length, 0, 'a second run has nothing left to merge');
 
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await client.close();
 });

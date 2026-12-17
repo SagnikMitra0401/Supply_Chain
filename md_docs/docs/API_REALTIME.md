@@ -141,8 +141,8 @@ check runs only when the list is empty, so a normal request adds no extra querie
 Network zones (ADR 0020 — **geographic** zones; distinct from the storage areas above):
 
 - `GET /network` (`shipment.read`) — 200 `{ "zones": [NetworkZone], "unassigned": [Hub] }`; each zone carries `major`, `minors[]`, `satellites[]` and `hubCount`
-- `POST /network-zones` (`zone.write` + CSRF) — `{ name, maxDeliveryRadiusKm?, notes? }` → 201; `409 NETWORK_ZONE_NAME_TAKEN`
-- `PATCH /network-zones/:zoneId` (`zone.write` + CSRF) — partial update of `name`, `maxDeliveryRadiusKm`, `notes`
+- `POST /network-zones` (`zone.write` + CSRF) — `{ name, maxDeliveryRadiusKm?, boundary?, notes? }` → 201; `409 NETWORK_ZONE_NAME_TAKEN`, `409 ZONE_BOUNDARY_OVERLAP`
+- `PATCH /network-zones/:zoneId` (`zone.write` + CSRF) — partial update of `name`, `maxDeliveryRadiusKm`, `boundary`, `notes`; `boundary: null` clears it
 - `PATCH /hubs/:hubId/network` (`hub.write` + CSRF) — `{ role, networkZoneId?, parentHubId?, coverageRadiusKm? }` → `Hub`; refusals: `ZONE_MAJOR_TAKEN`, `ZONE_MAJOR_REQUIRED`, `NETWORK_ZONE_NOT_FOUND`, `PARENT_HUB_NOT_FOUND`/`PARENT_NOT_MAJOR`, `SATELLITE_PARENT_SELF`
 
 `NetworkZone` resource:
@@ -153,12 +153,23 @@ Network zones (ADR 0020 — **geographic** zones; distinct from the storage area
   "name": "West",
   "maxDeliveryRadiusKm": 200,
   "estimatedAreaKm2": 125663.7,
+  "boundary": {
+    "type": "Polygon",
+    "coordinates": [[[73.5, 18.2], [74.5, 18.2], [74.5, 19.4], [73.5, 19.4], [73.5, 18.2]]]
+  },
+  "hasBoundary": true,
   "major": { "id": "…", "name": "Pune Major", "networkRole": "major" },
   "minors": [{ "id": "…", "name": "Nashik Minor", "coverageRadiusKm": 80 }],
   "satellites": [],
   "hubCount": 2
 }
 ```
+
+`boundary` is one GeoJSON `Polygon` ring (at least four positions, first equals last, no
+self-crossing, no holes) and is returned unchanged. A ring that overlaps, touches or
+shares an edge with another zone's boundary in the same organization is refused with
+`409 ZONE_BOUNDARY_OVERLAP`. `GET /orders/:id/journey` reports
+`route.zoneBasis` (`boundary | nearestMajor | null`) so the client can name the rule.
 
 A major covers its whole zone and cannot carry `coverageRadiusKm`; a minor/satellite is
 eligible only inside its coverage when one is set. A satellite has no zone of its own
@@ -227,9 +238,15 @@ Analytics (`/api/v1/analytics`):
 - `GET /analytics/throughput` — `shipmentThroughputByDay` pipeline (`analytics.read`)
 - `GET /analytics/network` — `hubToHubVolumeByPair` pipeline (`analytics.read`). Counts
   transfer legs only, grouped by `fromHubId`/`toHubId`, with the hub names joined from
-  `hubs`. Also returns `coverage: { hubsWithoutZone, zonesWithoutMajor }`, counted over the
-  organization's hubs and network zones, not over the window. Same `days`, `mode`,
-  `carrierId` and `timezone` parameters as the other charts.
+  `hubs`. Also returns `satellites` and `coverage: { hubsWithoutZone, zonesWithoutMajor,
+  hubsWithoutParent }`, counted over the organization's hubs and network zones, not over
+  the window. Each `satellites` row names `satelliteHubId`, `satelliteHubName`,
+  `parentHubName`, `exceptionCount` and `delayedCount`; legs count when either end is the
+  satellite and the status is
+  `exception` or `delayed` in the window (`satelliteExceptionsByHub` pipeline). A
+  satellite whose parent is missing or not a major keeps a null parent and adds to
+  `hubsWithoutParent`. Same `days`, `mode`, `carrierId` and `timezone` parameters as the
+  other charts.
 
 ### Shipment filters
 
@@ -277,13 +294,64 @@ All paths are under `/api/v1`, require a session, and writes require CSRF and
 `shipment.read`.
 
 - Catalogue: `GET|POST /products`, `GET /products/:productId`,
-  `GET|POST /product-categories`
-- Stock: `GET /hubs/:hubId/stock`, `GET /hubs/:hubId/batches`,
+  `GET|POST /product-categories`. A product accepts optional `reorderPointUnits`
+  (positive integer or `null`, N7b).
+- Stock: `GET /hubs/:hubId/stock`, `GET /hubs/:hubId/batches`, `GET /hubs/:hubId/movements`,
   `POST /inventory/receipts`, `POST /inventory/write-offs`,
   `POST /inventory/rebuild-projections`
+- Network stock overview (I1): `GET /inventory/overview?mode=live|simulation` returns
+  `{ mode, asOf, totals{hubs, zones, products, onHand, available, lowStock, inTransitUnits},
+  zones[{ id, name, hubs[], totals }], unassigned[], products[] }`. Each hub carries
+  `{ id, name, role, zoneId, zoneName, onHand, available, lowStockCount, stockLines,
+  inTransitUnits }`; each product carries `{ id, sku, name, unit, reorderPointUnits,
+  totalOnHand, totalAvailable, hubs[{ hubId, onHand, reserved, allocated, available,
+  stocked, low, reorderPointUnits, inTransitUnits }] }` and lists only hubs that hold the
+  product or have stock inbound. Everything is folded from `inventoryMovements` for the
+  requested mode; nothing is stored. **Low** means the hub has a folded level for the
+  product in this mode, the product has a positive `reorderPointUnits`, and `available`
+  is below it. **In transit** counts open `transfer` legs (not received) by the plan
+  row's receiving hub and product, and stock transfer legs through `stockTransfers` (I2);
+  delivery legs are not inbound stock. Reads require `shipment.read`.
+- Hub ledger (I1): `GET /hubs/:hubId/movements?limit=25&mode=live|simulation` returns
+  `{ hubId, hubName, mode, total, movements[] }`, newest first, with `{ id, type,
+  direction, quantity, reason, productId, sku, productName, batchId, lotCode, serialCode,
+  storageAreaId, storageAreaName, refType, refId, occurredAt, createdAt }`. `limit` is
+  clamped to 1–200; an unknown or foreign hub answers `404 HUB_NOT_FOUND`.
+- Replenishment (N7b): `GET /inventory/replenishment-suggestions?hubId=&transportServiceId=`
+  returns `{ hubId, hubName, role, sourceHubId, sourceHubName, capacityUnits,
+  productsBelowPoint, reason, reasonMessage, suggestions[] }`. Each suggestion carries
+  `fromHubId`, `toHubId`, `productId`, `sku`, `quantity`, `reason: 'BELOW_REORDER_POINT'`,
+  the reorder point, both stock figures and a `basis` sentence. A minor only reads from
+  the major of its own zone, a satellite from its parent major; a major answers
+  `reason: 'DESTINATION_IS_MAJOR'`. No legal source is `NO_MAJOR_IN_ZONE`; a source with no
+  stock is `SOURCE_OUT_OF_STOCK`. The read stores nothing and creates nothing; sending the
+  suggestion is the stock transfer write below (I2).
+- Stock transfers (I2): `GET /inventory/transfers?hubId=&mode=live|simulation&limit=50`
+  (`shipment.read`) returns `{ mode, transfers[] }`, newest first, for transfers that
+  start or end at `hubId` (all transfers when omitted). Each transfer carries `{ id,
+  reference, mode, status, productId, sku, productName, unit, quantity, fromHubId,
+  fromHubName, toHubId, toHubName, transportServiceId, suggestionBasis, currentHopIndex,
+  hops[{ index, fromHubId, fromHubName, toHubId, toHubName, status, shipmentIds,
+  receivedAt }], legs[{ id, reference, status, hopIndex, partIndex, partCount,
+  quantity, fromHubId, toHubId, expectedDeliveryAt, deliveredAt, createdAt }],
+  createdBy, createdAt, updatedAt, receivedAt }`. `status` is `in_transit` until the
+  last hop is received, then `received`. `POST /inventory/transfers` (`inventory.write`,
+  CSRF) accepts `{ productId, fromHubId, toHubId, quantity, mode?, transportServiceId?,
+  suggestionBasis? }` and answers `201` with the transfer resource. One product per
+  transfer. Legal routes are the ADR 0020 edges only; a route needing several edges is
+  planned as an ordered hop chain and only the first hop is created. The first hop leaves
+  at creation: `transfer_out` is written from the source's FEFO batches and one `transfer`
+  shipment leg per vehicle load is created in one transaction. Each leg carries
+  `stockTransferId`, `hopIndex`, `partIndex`/`partCount`, `quantity`, `sourceBatchId` and
+  appears on the Shipments map and list. Errors: `404 PRODUCT_NOT_FOUND`,
+  `404 HUB_NOT_FOUND`, `404 TRANSPORT_SERVICE_NOT_FOUND`, `409 SAME_HUB`,
+  `409 NO_TRANSFER_ROUTE`, `409 HUB_LOCATION_MISSING`, `409 HUB_STORAGE_REQUIRED`,
+  `409 INSUFFICIENT_SOURCE_STOCK`, `409 ZONE_CAPACITY_EXCEEDED` (receipt). Mode-scoped
+  like every stock write.
 - Orders: `GET|POST /orders`, `GET /orders/:orderId`, `GET /orders/:orderId/journey`,
-  `POST /orders/:orderId/allocate`, `POST /orders/:orderId/dispatch`,
-  `POST /orders/:orderId/cancel`, `POST /orders/reservations/release-expired`
+  `GET /orders/:orderId/route-plan`, `POST /orders/:orderId/allocate`,
+  `POST /orders/:orderId/dispatch`, `POST /orders/:orderId/cancel`,
+  `POST /orders/reservations/release-expired`
 - Legs: `POST /shipments/:shipmentId/receive` — the hub-to-hub receive gate
   (`shipment.update`)
 
@@ -317,23 +385,41 @@ requested window when given, otherwise dispatch + the service's `transitHours`.
 to be delivered. The journey also echoes `legPlans` (the persisted hop plan written at
 dispatch) as evidence.
 
+`GET /orders/:orderId/route-plan` (`shipment.read`) answers `{ routePlan: { orderId,
+zoneBasis, reason, message, hops[] } }`. It runs the same planner as dispatch over the
+order's `reserved` and `dispatched` allocations, so an operator sees the whole road before
+anything moves: `Coimbatore Minor (Tamil Nadu) → Chennai Major (Tamil Nadu) → Kolkata
+Major (West Bengal) → Durgapur Minor (West Bengal) → customer`. A hop carries `sequence`,
+`hopIndex`, `hopCount`, `kind`, `quantity`, `productId`, `allocationId`, `fromHub`,
+`toHub` (null at the customer) and `status`: `planned` (no leg yet), `active` (a leg
+exists), `received` (a transfer hop was booked in) or `delivered` (the customer leg is
+done). Each hub summary carries `zoneName` and `role`. Before allocation the hop list is
+empty; a route that cannot be planned returns `reason` and a plain `message`. The read
+writes nothing: no `orderLegPlans` row and no leg is created.
+
 A leg is the order's own record of movement: `hopIndex`/`hopCount` come from the plan, and
 each hub summary carries `zoneName`, so a leg reads as cross-zone (Pune Major in Deccan →
 Kolkata Major in Bengal) rather than as two bare names. `eta.basis` is `service` or
 `requested` once the customer leg exists and `transfer` while the order is still sitting on
 an open hub-to-hub leg, so an order never reports no ETA while one of its legs has a promise.
 
-`POST /shipments/:shipmentId/receive` answers `{ shipment, orderId, hopComplete,
-remainingParts }`. With a capacity split (N4) a hop is received part by part: `hopComplete`
-is `false` and `remainingParts` names how many parts are still in transit, which is exactly
-when no next leg is released. Receiving the same part twice stays
-`409 TRANSFER_ALREADY_RECEIVED`.
+`POST /shipments/:shipmentId/receive` answers `{ shipment, orderId, stockTransferId?,
+hopComplete, remainingParts }`. The shipment's source decides the chain: an order transfer
+leg answers its `orderId` and releases the next order hop; a stock transfer leg (I2)
+answers `orderId: null` and its `stockTransferId`, books `transfer_in` at the receiving
+hub into a new batch that keeps the source lot and expiry, marks its hop received and
+releases the next stock-transfer hop when one is planned (pooled capacity is checked at
+receipt, `409 ZONE_CAPACITY_EXCEEDED`). With a capacity split (N4) a hop is received part
+by part: `hopComplete` is `false` and `remainingParts` names how many parts are still in
+transit, which is exactly when no next leg is released. Receiving the same part twice
+stays `409 TRANSFER_ALREADY_RECEIVED`.
 
 The generic status route keeps shipments and hub stock in step: a `transfer` leg never
 accepts `delivered` (`409 TRANSFER_REQUIRES_RECEIPT` — the receive gate is the only way in)
 and never accepts `cancelled` once it has left its hub (`409 TRANSFER_CANNOT_BE_CANCELLED`,
 because the units are already out of the source hub). `allowedNextStatuses` on a transfer
-resource therefore omits both.
+resource therefore omits both. A transfer shipment resource also carries `stockTransferId`
+(null on an order leg) and `hopIndex`.
 
 Hub-to-hub movement (workstream N5, implemented):
 
@@ -370,6 +456,93 @@ planned simulation/integration routes. See `WORKSTREAM_PHASE3_5_NETWORK.md`.
 
 Stock reads return derived values and must state the ledger `asOf` time. No endpoint
 accepts a client-supplied absolute stock count; stock changes only through a movement.
+
+### Customer portal routes (ADR 0023, mounted)
+
+Operator side:
+
+- `GET /api/v1/customer-accounts` (`customer.read`), `POST /api/v1/customer-accounts`
+  (`customer.write`), `GET/PATCH /api/v1/customer-accounts/:id`. Codes are unique per
+  organization (`CUSTOMER_CODE_TAKEN`, `CUSTOMER_NOT_FOUND`).
+- `POST /api/v1/orders/sourcing-preview` (`order.write` or `portal.read`, CSRF): body
+  `{ destination, lines, transportServiceId?, requestedDeliveryTo? }`, answers
+  `{ sourcing: { basis, fullyCovered, lines[{ productId, quantity, covered, missing,
+  hubs[{ hubId, role, distanceKm, available, quantity }] }], promise } }`. It reads the
+  same coverage rule as `allocate` and writes nothing.
+- `POST /api/v1/orders/:id/acceptance` (`order.write`, CSRF): body
+  `{ decision: 'accept'|'decline', reason? }`. A reason is required to decline. Accept
+  runs the allocation and returns `409 INSUFFICIENT_STOCK` with the order back in
+  `pending`. A second decision returns `409 ORDER_NOT_PENDING`.
+
+Portal side (permission `portal.read`, write `order.place`; the scope is the
+membership's `customerAccountId`, never a parameter):
+
+- `GET /portal/account`.
+- `GET /portal/addresses` (`portal.read`): `{ addresses: [{ id, label, contactName,
+  contactPhone, isDefault }], defaultAddressId }`. A saved site never returns its point.
+  `POST /portal/addresses` (`order.place`, CSRF): body `{ label, point, contactName?,
+  contactPhone? }`; the first site becomes the default, the 21st answers
+  `409 ADDRESS_LIMIT_REACHED`. `PUT /portal/addresses/:addressId/default` (`order.place`,
+  CSRF): moves the default and updates the account destination to the same site. A foreign
+  id is `404 ADDRESS_NOT_FOUND`.
+- `GET /portal/catalogue?addressId=` (products with `availabilityBand`:
+  `in_stock|low|out_of_stock|unknown`, never a quantity). The band follows the chosen site;
+  without an id the default site (or the account destination) is used. A foreign id is
+  `404 ADDRESS_NOT_FOUND`.
+- `POST /portal/sourcing-preview` (CSRF): body `{ addressId?, lines }`; covered flag,
+  promise and nearest distance; no hub identity. A raw `destination` is refused with
+  `400 ADDRESS_SELECTION_REQUIRED`, so a point never comes from the browser.
+- `GET /portal/cart`, `PUT /portal/cart` (CSRF): one server-side draft holding item,
+  quantity and the product's unit. A save replaces the whole cart and carries the
+  `version` last read; a stale version answers `409 CART_VERSION_CONFLICT` with the
+  current cart and writes nothing. Every save appends a `customer.cart_updated` audit
+  entry with the previous and new version and the line summary.
+- The portal order detail names the saved site as `deliveryAddress { id, label }` and
+  every line as `{ productId, sku, name, quantity }`, so the customer can fill the cart
+  again from a past order (FR-CUS-12). Every order also carries `orderNumber`
+  (`ORD-<YYYY>-<6 digits>`), unique per organization and safe to quote; `reference`
+  stays the operator reference (FR-CUS-13).
+- `POST /portal/orders` (CSRF): body `{ version, addressId?, customerReference? }`, no
+  lines. The order is built from the saved cart, confirmed at placement (there is no
+  payment step), and the cart is cleared. The chosen saved site is copied onto the order as
+  `customerAddressId` and `deliveryAddress { label, point }`; without an id the default site
+  is used, then the account destination. A stale version is
+  `409 CART_VERSION_CONFLICT`; an empty cart is `409 CART_EMPTY`; a foreign site id is
+  `404 ADDRESS_NOT_FOUND`. `GET /portal/orders`, `GET /portal/orders/:id` return the customer
+  view only (stage, progress steps, lines, shipments, timeline). A foreign order id is
+  `404 ORDER_NOT_FOUND`, not `403`.
+- The portal order detail is the **Track** view (C12): `estimate { at, basis }` where
+  `basis` is `service` (transport service time), `requested` (the delivery date the
+  customer asked for) or `null`; the latest leg date wins, so a split delivery has one
+  estimate. `at: null` means there is no estimate yet and the page says so. `latestAt` is
+  the time of the latest milestone (or the cancellation). `view { stage, label, steps,
+  delayed, note }` carries the six customer stages with their times and one sentence for
+  what happens next; a delayed order names the next step for its stage. `timeline` lists
+  the reached milestones only (`Order received`, `Preparing`, `In transit`, `At your local
+  hub`, `Out for delivery`, `Delivered`, plus the cancel entry), each once: split parts
+  and transfer legs never add a second entry and no internal stage or scan appears.
+- `POST /portal/orders/:orderId/cancel` (CSRF, `order.place`): body `{ reasonCode, note? }`
+  (C8, C14). `reasonCode` must be one of `ordered_mistake`, `wrong_items`,
+  `no_longer_needed`, `duplicate`, `other`; `note` is optional, 500 characters at most. A
+  missing or unknown code is `400 REASON_REQUIRED`. The order must belong to the caller's
+  account (a foreign id is `404 ORDER_NOT_FOUND`). It calls the same cancel the tower
+  uses, so `reserved` units are released with `reservation_release`, stores
+  `cancellation { reasonCode, note, by, at }` on the order, and appends a
+  `customer.order_cancelled` audit entry with the code and note. An order whose stock has
+  left a hub answers `409 ORDER_ALREADY_SHIPPED` with a plain sentence; refund and
+  exchange are not part of this route. Answers the customer order detail, whose stage is
+  `cancelled`: it carries `cancellation { reasonCode, reasonLabel, note, at }` and its
+  `timeline` ends with a `Cancelled: <reasonLabel>` entry (with `note` when given; a
+  cancelled order without a stored reason reads `Cancelled`).
+- `POST /orders/:orderId/cancel` (tower, CSRF, `order.write`) takes an optional
+  `{ reason? }` note and stores it with `reasonCode: 'operator'`. Both order resources
+  carry `cancellation { reasonCode, reasonLabel, note, by, at }` (or `null`), so the tower
+  queue and detail show why an order stopped without the audit log.
+- The operator order resource now includes `customerAddressId`, `deliveryAddress
+  { label }`, `orderNumber` and `cancellation`, so the tower reads the site the customer
+  chose, both order identities and the cancel reason.
+- `403 PORTAL_SCOPE_REQUIRED` when the membership names no customer account;
+  `403 CUSTOMER_INACTIVE` when the account is suspended.
 
 ### Data mode policy
 

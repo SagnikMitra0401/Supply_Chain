@@ -9,6 +9,8 @@ import { createShipmentsRouter } from './routes/shipments.js';
 import { createProductsRouter, createProductCategoriesRouter } from './routes/products.js';
 import { createStockRouter } from './routes/stock.js';
 import { createOrdersRouter } from './routes/orders.js';
+import { createCustomerAccountsRouter } from './routes/customerAccounts.js';
+import { createPortalRouter } from './routes/portal.js';
 import { createCarriersRouter } from './routes/carriers.js';
 import { createHubsRouter } from './routes/hubs.js';
 import { createStorageAreasRouter } from './routes/storageAreas.js';
@@ -44,6 +46,10 @@ export function createApp({ config, logger, checkDatabase, db }) {
   );
   app.use('/api/v1/inventory', createStockRouter({ config, db, rateLimit }));
   app.use('/api/v1/orders', createOrdersRouter({ config, db, rateLimit }));
+  app.use('/api/v1/customer-accounts', createCustomerAccountsRouter({ config, db, rateLimit }));
+  // ADR 0023: the customer portal is its own scoped surface, not a role filter on
+  // the control-tower endpoints.
+  app.use('/api/v1/portal', createPortalRouter({ config, db, rateLimit }));
   app.use('/api/v1/carriers', createCarriersRouter({ config, db, rateLimit }));
   app.use('/api/v1/hubs', createHubsRouter({ config, db, rateLimit }));
   app.use('/api/v1/storage-areas', createStorageAreasRouter({ config, db, rateLimit }));

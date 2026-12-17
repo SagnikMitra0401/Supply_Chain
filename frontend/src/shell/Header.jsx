@@ -94,7 +94,6 @@ export default function Header({
   mode,
   pushState = 'poll',
   activeView = 'shipments',
-  storageAreaCount = 0,
   onSelectView,
   canCreate,
   switching,
@@ -259,22 +258,6 @@ export default function Header({
           onClick={() => onSelectView('shipments')}
         >
           Shipments
-        </button>
-        <button
-          type="button"
-          className="viewswitch__tab"
-          aria-pressed={activeView === 'storageAreas'}
-          onClick={() => onSelectView('storageAreas')}
-        >
-          Storage areas{storageAreaCount > 0 ? ` ${storageAreaCount}` : ''}
-        </button>
-        <button
-          type="button"
-          className="viewswitch__tab"
-          aria-pressed={activeView === 'inventory'}
-          onClick={() => onSelectView('inventory')}
-        >
-          Inventory
         </button>
         <button
           type="button"

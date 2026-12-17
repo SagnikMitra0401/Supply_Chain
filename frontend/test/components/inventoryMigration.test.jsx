@@ -7,6 +7,25 @@ import InventoryView from '../../src/fulfillment/InventoryView.jsx';
 vi.mock('../../src/api/client.js', () => ({
   listProducts: vi.fn(async () => ({ ok: true, status: 200, body: { products: [] } })),
   getHubStock: vi.fn(async () => ({ ok: true, status: 200, body: { stock: [] } })),
+  getInventoryOverview: vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    body: {
+      totals: { hubs: 1, zones: 0, products: 0, onHand: 0, available: 0, lowStock: 0, inTransitUnits: 0 },
+      zones: [],
+      unassigned: [],
+      products: [],
+    },
+  })),
+  getHubMovements: vi.fn(async () => ({ ok: true, status: 200, body: { movements: [] } })),
+  listStockTransfers: vi.fn(async () => ({ ok: true, status: 200, body: { transfers: [] } })),
+  createStockTransfer: vi.fn(),
+  receiveTransfer: vi.fn(),
+  getReplenishmentSuggestions: vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    body: { suggestions: [], reason: 'DESTINATION_IS_MAJOR' },
+  })),
   createProduct: vi.fn(),
   receiveStock: vi.fn(),
   writeOffStock: vi.fn(),

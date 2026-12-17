@@ -1,5 +1,6 @@
 import { HttpError } from '../auth/httpError.js';
 import { toObjectId } from '../lib/ids.js';
+import { polygonsIntersect } from '../domain/geo.js';
 import { ValidationError } from '../domain/validation.js';
 import {
   hasNetworkAssignment,
@@ -19,6 +20,9 @@ export function createNetworkStore(db) {
       const organization = toObjectId(organizationId);
       if (!organization) throw new ValidationError('organizationId is invalid.');
       const fields = validateNetworkZoneInput(input);
+      if (fields.boundary) {
+        await assertBoundaryIsFree({ zones, organizationId: organization, boundary: fields.boundary });
+      }
       const now = new Date();
       const document = {
         organizationId: organization,
@@ -44,9 +48,22 @@ export function createNetworkStore(db) {
       if (!organization || !id) throw new ValidationError('zoneId is invalid.');
 
       const fields = validateNetworkZoneInput(input, { partial: true });
+      // A partial patch leaves untouched fields undefined. Spreading them into
+      // $set would write null over the existing name and extent.
+      const update = Object.fromEntries(
+        Object.entries(fields).filter(([, value]) => value !== undefined),
+      );
+      if (fields.boundary) {
+        await assertBoundaryIsFree({
+          zones,
+          organizationId: organization,
+          boundary: fields.boundary,
+          excludeId: id,
+        });
+      }
       const { matchedCount } = await zones.updateOne(
         { _id: id, organizationId: organization },
-        { $set: { ...fields, updatedAt: new Date() } },
+        { $set: { ...update, updatedAt: new Date() } },
       );
       if (matchedCount === 0) {
         throw new HttpError(404, 'NETWORK_ZONE_NOT_FOUND', 'Network zone was not found.');
@@ -221,4 +238,21 @@ export function createNetworkStore(db) {
       return hubs.findOne({ _id: id, organizationId: organization });
     },
   };
+}
+
+// ADR 0020 §6: two zones that both contain a destination make the plan
+// ambiguous, so an overlap is refused when it is written, never discovered at
+// dispatch time. A shared edge or point counts as an overlap too.
+async function assertBoundaryIsFree({ zones, organizationId, boundary, excludeId = null }) {
+  const filter = { organizationId, boundary: { $type: 'object' } };
+  if (excludeId) filter._id = { $ne: excludeId };
+  const others = await zones.find(filter).toArray();
+  const clash = others.find((zone) => polygonsIntersect(boundary, zone.boundary));
+  if (clash) {
+    throw new HttpError(
+      409,
+      'ZONE_BOUNDARY_OVERLAP',
+      `${clash.name} already covers part of this boundary. Two zones cannot cover the same destination.`,
+    );
+  }
 }

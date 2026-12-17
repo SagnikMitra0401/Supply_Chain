@@ -54,10 +54,14 @@ export function allocationReason({
   capacityUnits,
   expiryAt,
   role = null,
+  routedVia = null,
   now = new Date(),
 }) {
   const parts = [`${distance.toFixed(1)} km from destination`, `${available} available`];
   if (role) parts.push(`${role} hub`);
+  // N8: the hub is outside the destination's coverage but its stock can still
+  // travel through its zone major. Say so, so nobody reads it as a local hub.
+  if (routedVia) parts.push(`outside coverage, routed through ${routedVia}`);
   if (Number.isInteger(capacityUnits)) {
     parts.push(`${occupancy}/${capacityUnits} units in storage area`);
   } else {

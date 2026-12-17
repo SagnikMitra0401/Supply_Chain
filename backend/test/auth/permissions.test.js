@@ -45,6 +45,18 @@ test('operations managers resolve exceptions, manage records and read the audit 
   assert.equal(hasPermission(ROLES.OPS_MANAGER, PERMISSIONS.MEMBER_MANAGE), false);
 });
 
+test('a customer portal user holds only the portal permissions', () => {
+  assert.deepEqual(
+    [...permissionsForRole(ROLES.CUSTOMER)].sort(),
+    [PERMISSIONS.ORDER_PLACE, PERMISSIONS.PORTAL_READ].sort(),
+  );
+  // ADR 0023: a customer never reads the tower, a hub or the stock ledger.
+  assert.equal(hasPermission(ROLES.CUSTOMER, PERMISSIONS.SHIPMENT_READ), false);
+  assert.equal(hasPermission(ROLES.CUSTOMER, PERMISSIONS.ORDER_WRITE), false);
+  assert.equal(hasPermission(ROLES.CUSTOMER, PERMISSIONS.ANALYTICS_READ), false);
+  assert.equal(hasPermission(ROLES.CUSTOMER, PERMISSIONS.CUSTOMER_WRITE), false);
+});
+
 test('unknown roles receive no permissions', () => {
   assert.equal(hasPermission('platform_admin', PERMISSIONS.SHIPMENT_READ), false);
   assert.equal(permissionsForRole(undefined).size, 0);

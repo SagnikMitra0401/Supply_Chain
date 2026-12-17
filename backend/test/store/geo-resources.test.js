@@ -5,7 +5,7 @@ import { ensureIndexes } from '../../src/db/indexes.js';
 import { createCarrierStore } from '../../src/store/carriers.js';
 import { createHubStore } from '../../src/store/hubs.js';
 import { createShipmentStore } from '../../src/store/shipments.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -14,13 +14,13 @@ const KOLKATA = { type: 'Point', coordinates: [88.3639, 22.5726] };
 const MUMBAI = { type: 'Point', coordinates: [72.8777, 19.076] };
 
 test('shipment, carrier and hub persistence', { skip: SKIP }, async (t) => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'geo');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const orgA = new ObjectId();
@@ -246,7 +246,7 @@ test('shipment, carrier and hub persistence', { skip: SKIP }, async (t) => {
       assert.deepEqual(hubsB, []);
     });
   } finally {
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await client.close();
   }
 });

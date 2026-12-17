@@ -7,7 +7,7 @@ import { createLogger } from '../../src/lib/logger.js';
 import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -15,13 +15,13 @@ const PASSWORD = 'correct horse battery staple';
 const CLIENT_ORIGIN = 'http://localhost:5173';
 
 test('authentication, CSRF and organization access', { skip: SKIP }, async (t) => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'auth');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);
@@ -242,7 +242,7 @@ test('authentication, CSRF and organization access', { skip: SKIP }, async (t) =
       server.close((error) => (error ? reject(error) : resolve()));
       server.closeAllConnections();
     });
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await client.close();
   }
 });

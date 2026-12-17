@@ -40,6 +40,49 @@
 
 Unique index: `{ organizationId: 1, userId: 1 }`.
 
+### `customerAccounts` (ADR 0023)
+
+- `organizationId`, `code` (unique per organization via `codeNormalized`), `name`,
+  `status` (`active|suspended`), `contacts[]` (`name`, `email`, `phone`), `defaultDestination`
+  (`point` GeoJSON + `label`) or `null`, timestamps.
+- A customer account is data, not an identity. It holds no permission; a portal user
+  reaches it only through `memberships.customerAccountId`.
+
+### `memberships` customer scope (ADR 0023)
+
+- `customerAccountId` (nullable ObjectId). Set only for `role: 'customer'`; null on every
+  operator membership. The portal reads it from the session on each request.
+
+### `customerAccountAddresses` (C9)
+
+- `organizationId`, `customerAccountId`, `label`, `point` (GeoJSON Point),
+  `contactName`/`contactPhone` (nullable), `isDefault` (boolean), timestamps.
+- One document per saved delivery site. The account scope is part of every query, so an
+  address of another customer is not found. The first site is the default; setting another
+  default is one write that clears the old flag and updates
+  `customerAccounts.defaultDestination`, so the tower reads the same site.
+- A portal response carries the label and contact, never the point. At most 20 sites per
+  account (`MAX_ADDRESSES`).
+
+### `carts` (C7)
+
+- `organizationId`, `customerAccountId`, `mode` (`live`), `lines[]`
+  (`productId`, `quantity`, `updatedAt`), `version` (whole number, starts at 0), timestamps.
+  Unique per organization, account and mode.
+- One cart per account. A save replaces every line and increments `version`; a save that
+  carries an older version changes nothing. Checkout reads the stored cart, never the
+  browser's copy, then clears it.
+
+### `customerOrders` customer fields (ADR 0023)
+
+- `customerAccountId` (nullable; `null` means an operator-placed order),
+  `customerReference` (the customer's own PO, optional), `placedVia`
+  (`portal|operator|simulation`), `acceptance { state: pending|accepted|declined, at, by,
+  reason }`. Operator orders are stored `accepted`, so no migration is needed.
+- `customerAddressId` (nullable; the saved site the portal order was placed for) and
+  `deliveryAddress { label, point }` — a copy made at placement, so editing or removing the
+  address later never rewrites the order. `destination` stays the planner's input.
+
 ### `shipments`
 
 A shipment is one **transport leg**, not the fulfillment aggregate (ADR 0012).
@@ -50,6 +93,9 @@ A shipment is one **transport leg**, not the fulfillment aggregate (ADR 0012).
 - `kind`: `transfer | delivery | return` (default `delivery` for pre-fulfillment records)
 - `orderId` (nullable; set when the leg fulfils an order)
 - `legPlanId` (nullable): the `orderLegPlans` hop this leg is one part of
+- `stockTransferId` (nullable): the `stockTransfers` document this leg belongs to (I2, ADR 0026)
+- `hopIndex` (nullable): 0-based hop of the transfer route this leg is part of (I2)
+- `sourceBatchId` (nullable, stock transfer legs): the batch the units left from, so the receipt carries lot and expiry
 - `partIndex`, `partCount` (1-based; `partCount` is 1 when the hop was not split)
 - `quantity`: the units this leg carries
 - `receivedBatchId` (nullable): on a received transfer, the batch the units landed in; the
@@ -92,6 +138,7 @@ Indexes:
 - `{ organizationId: 1, status: 1, updatedAt: -1 }`.
 - `{ organizationId: 1, carrierId: 1, status: 1 }`.
 - `{ organizationId: 1, orderId: 1 }` for order → legs.
+- `{ organizationId: 1, stockTransferId: 1 }` for stock transfer legs (I2).
 - `2dsphere` on `currentLocation` if geospatial queries are used.
 - Additional indexes only from measured query patterns.
 
@@ -180,12 +227,17 @@ this geographic zone; the storage concept was renamed to `storageAreas` by N6.
 - `organizationId`
 - `name` (organization-defined, for example `West`), unique per organization
 - `maxDeliveryRadiusKm` (number or `null`): the zone's extent; the API derives `estimatedAreaKm2 = πr²`
+- `boundary` (optional GeoJSON `Polygon` or `null`, N7a): one closed ring in
+  longitude/latitude order, no holes. The destination zone is decided by containment when
+  the zone has a boundary and a major; otherwise the nearest major decides
+  (`zoneBasis: 'boundary' | 'nearestMajor'`). Organization boundaries may not overlap.
 - `notes` (nullable)
 - `createdAt`, `updatedAt`
 
 Indexes:
 
 - `{ organizationId: 1, name: 1 }` unique.
+- `2dsphere` on `boundary` (documents without a boundary are not indexed).
 
 The major/minor/satellite hubs of a zone are read from `hubs.networkZoneId`; there is no
 denormalized member list.
@@ -256,6 +308,12 @@ Indexes:
 - `defaultStorageAreaId` (nullable; optional placement hint, ADR 0019; renamed by N6)
 - `shelfLifeDays` (nullable for non-perishables)
 - `shelfLifeBufferRatio`: fraction of shelf life before which a batch is "at risk" (ADR 0014)
+- `reorderPointUnits` (integer or `null`, N7b): the initial low-stock policy. A hub whose
+  available stock for the product is below this point gets a replenishment suggestion.
+  `null` means the product never asks for one. The per-hub point of ADR 0013 can layer on
+  top later; there is still no stored suggestion. I1 uses the same point for the network
+  stock overview and flags a hub × product line low only when the hub holds the product
+  in that mode and its available stock is below the point.
 - `serialised`: boolean
 - `status`
 - `createdAt`, `updatedAt`
@@ -332,18 +390,27 @@ The fulfillment aggregate (ADR 0012).
 - `_id`
 - `organizationId`
 - `reference`
+- `orderNumber`: `ORD-<YYYY>-<6 digits>`, the customer-facing identifier (C11). Unique per organization; absent on orders made before the backfill.
 - `destination`: GeoJSON Point + address reference (personal data — see `SECURITY_COMPLIANCE.md`)
 - `requestedDeliveryFrom`, `requestedDeliveryTo`
 - `serviceLevel`: `standard | express | scheduled` (default `standard`, ADR 0021)
 - `transportServiceId` (nullable): a pinned active `transportServices` document; its level must match `serviceLevel`
 - `status`: `placed | allocating | partially_allocated | allocated | fulfilled | cancelled | closed`
+- `cancellation { reasonCode, note, by, at }` (C14): set when the order is cancelled. `reasonCode` is one of the fixed portal reasons (`ordered_mistake | wrong_items | no_longer_needed | duplicate | other`) or `operator` for a tower cancel; `note` is optional (500 characters at most); `by` is the acting user; `at` is the cancel time. Absent on orders cancelled before C14 and on declined requests (those carry `acceptance.reason`).
 - `mode`: `live | simulation`
 - `createdAt`, `updatedAt`
 
 Indexes:
 
 - `{ organizationId: 1, referenceNormalized: 1 }` unique (the typed `reference` is preserved).
+- `{ organizationId: 1, orderNumber: 1 }` unique when `orderNumber` is a string, so orders without a number do not collide.
 - `{ organizationId: 1, status: 1, createdAt: -1 }`.
+
+### `counters`
+
+- `_id`: `<organizationId>:<YYYY>`
+- `organizationId`, `year`
+- `sequence`: the last number given in that organization and year. `$inc` on allocation; a failed order leaves a gap, never a repeat.
 
 ### `orderLines`
 
@@ -368,7 +435,9 @@ Indexes:
 ### `orderLegPlans` (ADR 0022, workstream N5)
 
 The ordered hop plan for an order, written at dispatch. It is evidence, not a second
-source of truth: the journey still recomputes from allocations and legs.
+source of truth: the journey still recomputes from allocations and legs. Before dispatch
+`GET /orders/:id/route-plan` computes the same chain from the allocations and writes no
+row, so the plan can be read without leaving a trace in this collection.
 
 - `_id`, `organizationId`, `orderId`, `allocationId`, `orderLineId`, `productId`
 - `sequence`: 1-based position in the order's plan (unique per order)
@@ -394,6 +463,35 @@ coverage → transfer major → that minor, then delivery; cross-zone → transf
 major, then delivery; a minor or satellite consolidates at its own major first; a hub can
 only receive a transfer when a storage area is attached to it. With no network zone
 configured the plan is a single delivery leg, which is the pre-N5 behaviour.
+
+### `stockTransfers` (I2, ADR 0026)
+
+The replenishment / surplus aggregate: one product moved between two hubs, with no
+customer, order, reservation or money record. The first hop leaves at creation; later
+hops are released by the receive gate.
+
+- `_id`, `organizationId`, `mode` (`live | simulation`)
+- `reference`: `ST-<YYYY>-<6 digits>`, unique per organization and mode
+  (`referenceNormalized`); a failed write leaves a gap in the counter, never a repeat
+- `productId`, `quantity`
+- `fromHubId`, `toHubId`, `status` (`in_transit | received`; `planned` and `cancelled` are
+  reserved), `currentHopIndex`
+- `hops[]`: `{ index, fromHubId, toHubId, fromStorageAreaId, toStorageAreaId, status:
+  'planned' | 'in_transit' | 'received', shipmentIds[], receivedAt }`
+- `transportServiceId` (nullable), `suggestionBasis` (nullable, for example
+  `BELOW_REORDER_POINT`), `createdBy`
+- `createdAt`, `updatedAt`, `receivedAt` (nullable)
+- The legs are ordinary `shipments` documents (`kind: 'transfer'`, `orderId: null`,
+  `stockTransferId`, `hopIndex`, `partIndex`, `partCount`, `quantity`, `sourceBatchId`)
+  and appear on the Shipments map and list. `POST /shipments/:id/receive` branches on
+  `stockTransferId` to release the next hop; `inventory.transferred` is written on
+  departure and receipt.
+
+Indexes:
+
+- `{ organizationId: 1, mode: 1, referenceNormalized: 1 }` unique.
+- `{ organizationId: 1, mode: 1, createdAt: -1 }`.
+- `{ organizationId: 1, 'hops.fromHubId': 1, 'hops.toHubId': 1 }` for the hub transfer list.
 
 ### Order journey (derived, no collection)
 

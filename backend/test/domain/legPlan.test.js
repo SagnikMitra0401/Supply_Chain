@@ -197,3 +197,102 @@ test('the plan refuses a hub without a location', () => {
   assert.equal(plan.ok, false);
   assert.equal(plan.reason, 'HUB_LOCATION_MISSING');
 });
+
+// N7a: a written zone boundary decides the destination zone; the nearest major
+// stays the fallback and the plan names the rule it used.
+
+const WEST_BOUNDARY = {
+  type: 'Polygon',
+  coordinates: [
+    [
+      [73, 19],
+      [74, 19],
+      [74, 21],
+      [73, 21],
+      [73, 19],
+    ],
+  ],
+};
+
+const ZONES = [
+  { _id: 'zone-west', name: 'West', boundary: WEST_BOUNDARY },
+  { _id: 'zone-east', name: 'East', boundary: null },
+];
+
+test('a destination inside a zone boundary plans that zone and says so', () => {
+  const plan = planOrderLegs({
+    destination: NASHIK_CUSTOMER,
+    allocations: [allocation()],
+    hubs: HUBS,
+    zones: ZONES,
+    storageZoneByHub: storage([
+      ['hub-pune', 'store-west'],
+      ['hub-nashik', 'store-nashik'],
+      ['hub-kolkata', 'store-east'],
+    ]),
+  });
+
+  assert.equal(plan.ok, true);
+  assert.equal(plan.destinationZoneId, 'zone-west');
+  assert.equal(plan.zoneBasis, 'boundary');
+  assert.deepEqual(
+    plan.plans.map((hop) => [hop.kind, hop.fromHubId, hop.toHubId]),
+    [
+      ['transfer', 'hub-pune', 'hub-nashik'],
+      ['delivery', 'hub-nashik', null],
+    ],
+  );
+});
+
+test('a boundary point belongs to the zone it sits on', () => {
+  const onEdge = { point: point(73, 20) };
+  const plan = planOrderLegs({
+    destination: onEdge,
+    allocations: [allocation()],
+    hubs: HUBS,
+    zones: ZONES,
+    storageZoneByHub: storage([
+      ['hub-pune', 'store-west'],
+      ['hub-nashik', 'store-nashik'],
+    ]),
+  });
+
+  assert.equal(plan.ok, true);
+  assert.equal(plan.destinationZoneId, 'zone-west');
+  assert.equal(plan.zoneBasis, 'boundary');
+});
+
+test('a destination outside every boundary falls back to the nearest major', () => {
+  const plan = planOrderLegs({
+    destination: KOLKATA_CUSTOMER,
+    allocations: [allocation()],
+    hubs: HUBS,
+    zones: ZONES,
+    storageZoneByHub: storage([
+      ['hub-pune', 'store-west'],
+      ['hub-kolkata', 'store-east'],
+    ]),
+  });
+
+  assert.equal(plan.ok, true);
+  assert.equal(plan.destinationZoneId, 'zone-east');
+  assert.equal(plan.zoneBasis, 'nearestMajor');
+});
+
+test('a polygon without a major cannot decide the zone', () => {
+  const majorless = [{ _id: 'zone-north', name: 'North', boundary: WEST_BOUNDARY }];
+  const plan = planOrderLegs({
+    destination: NASHIK_CUSTOMER,
+    allocations: [allocation()],
+    hubs: HUBS,
+    zones: majorless,
+    storageZoneByHub: storage([
+      ['hub-pune', 'store-west'],
+      ['hub-nashik', 'store-nashik'],
+    ]),
+  });
+
+  assert.equal(plan.ok, true);
+  assert.equal(plan.destinationZoneId, 'zone-west', 'nearest major still decides');
+  assert.equal(plan.zoneBasis, 'nearestMajor');
+});

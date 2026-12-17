@@ -7,7 +7,7 @@ import { createLogger } from '../../src/lib/logger.js';
 import { createAuthStore } from '../../src/auth/store.js';
 import { ensureIndexes } from '../../src/db/indexes.js';
 import { hashPassword } from '../../src/auth/password.js';
-import { testDatabase } from '../../testkit/testDatabase.js';
+import { testDatabase, resetTestDatabase } from '../../testkit/testDatabase.js';
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const SKIP = MONGODB_URI ? false : 'MONGODB_URI is not set';
@@ -16,13 +16,13 @@ const CLIENT_ORIGIN = 'http://localhost:5173';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 test('analytics overview and throughput are named, scoped pipelines', { skip: SKIP }, async (t) => {
-  const { uri, name } = testDatabase(MONGODB_URI, 'analytics');
+  const { uri, name } = testDatabase(MONGODB_URI);
   assert.ok(name.endsWith('_test'), 'refusing to run destructive tests on a non-test database');
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
   await client.connect();
   const db = client.db();
-  await db.dropDatabase();
+  await resetTestDatabase(db);
   await ensureIndexes(db);
 
   const store = createAuthStore(db);
@@ -288,6 +288,54 @@ test('analytics overview and throughput are named, scoped pipelines', { skip: SK
         transfer(longAgo, 9),
       ]);
 
+      // N7c: exceptions are grouped per satellite and its parent major, and a
+      // satellite without a valid parent is its own coverage gap.
+      const satellite = await db.collection('hubs').insertOne({
+        organizationId: orgA._id,
+        name: 'Goa Satellite',
+        networkRole: 'satellite',
+        parentHubId: hubA.insertedId,
+        coverageRadiusKm: 30,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await db.collection('hubs').insertOne({
+        organizationId: orgA._id,
+        name: 'Lonely Satellite',
+        networkRole: 'satellite',
+        parentHubId: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await db.collection('shipments').insertMany([
+        {
+          organizationId: orgA._id,
+          reference: 'SAT-EXC-1',
+          referenceNormalized: 'sat-exc-1',
+          mode: 'live',
+          status: 'exception',
+          kind: 'delivery',
+          fromHubId: hubA.insertedId,
+          toHubId: satellite.insertedId,
+          quantity: 2,
+          createdAt: today,
+          updatedAt: today,
+        },
+        {
+          organizationId: orgA._id,
+          reference: 'SAT-LATE-1',
+          referenceNormalized: 'sat-late-1',
+          mode: 'live',
+          status: 'delayed',
+          kind: 'delivery',
+          fromHubId: satellite.insertedId,
+          toHubId: null,
+          quantity: 2,
+          createdAt: today,
+          updatedAt: today,
+        },
+      ]);
+
       const { status, body } = await read(adminSession, '/network?days=7');
 
       assert.equal(status, 200);
@@ -297,14 +345,34 @@ test('analytics overview and throughput are named, scoped pipelines', { skip: SK
       assert.equal(body.network.pairs[0].toHubName, 'Nashik Minor');
       assert.equal(body.network.pairs[0].count, 2);
       assert.equal(body.network.pairs[0].units, 10);
-      assert.deepEqual(body.network.coverage, { hubsWithoutZone: 1, zonesWithoutMajor: 1 });
+      assert.deepEqual(body.network.coverage, {
+        hubsWithoutZone: 1,
+        zonesWithoutMajor: 1,
+        hubsWithoutParent: 1,
+      });
+
+      assert.equal(body.network.satellites.length, 2);
+      const goa = body.network.satellites.find(
+        (row) => row.satelliteHubName === 'Goa Satellite',
+      );
+      assert.equal(goa.satelliteHubId, String(satellite.insertedId));
+      assert.equal(goa.parentHubName, 'Pune Major');
+      assert.equal(goa.exceptionCount, 1);
+      assert.equal(goa.delayedCount, 1);
+      const lonely = body.network.satellites.find(
+        (row) => row.satelliteHubName === 'Lonely Satellite',
+      );
+      assert.equal(lonely.parentHubName, null, 'an invalid parent is reported, not invented');
+      assert.equal(lonely.exceptionCount, 0);
 
       const foreignSession = await login('admin@contoso.test');
       const foreign = await read(foreignSession, '/network');
       assert.equal(foreign.body.network.pairs.length, 0, 'another organization sees no pairs');
+      assert.deepEqual(foreign.body.network.satellites, []);
       assert.deepEqual(foreign.body.network.coverage, {
         hubsWithoutZone: 0,
         zonesWithoutMajor: 0,
+        hubsWithoutParent: 0,
       });
     });
 
@@ -327,7 +395,7 @@ test('analytics overview and throughput are named, scoped pipelines', { skip: SK
       server.close((error) => (error ? reject(error) : resolve()));
       server.closeAllConnections();
     });
-    await db.dropDatabase();
+    await resetTestDatabase(db);
     await client.close();
   }
 });

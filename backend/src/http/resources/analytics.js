@@ -49,7 +49,7 @@ export function toThroughputResource({ days, window, now, filters }) {
 
 // N7: hub-to-hub volume and the coverage gaps. Ids stay strings so the client
 // can compare them with hub resources without a second parse.
-export function toNetworkResource({ pairs, coverage, window, now, filters }) {
+export function toNetworkResource({ pairs, satellites, coverage, window, now, filters }) {
   return {
     pipeline: PIPELINES.NETWORK,
     ...toScope(filters),
@@ -63,9 +63,19 @@ export function toNetworkResource({ pairs, coverage, window, now, filters }) {
       count: pair.count,
       units: pair.units,
     })),
+    // N7c: exceptions grouped per satellite and its parent major. A satellite
+    // with no valid parent still appears, with a null parent name.
+    satellites: (satellites ?? []).map((satellite) => ({
+      satelliteHubId: String(satellite.satelliteHubId),
+      satelliteHubName: satellite.satelliteHubName ?? null,
+      parentHubName: satellite.parentHubName ?? null,
+      exceptionCount: satellite.exceptionCount ?? 0,
+      delayedCount: satellite.delayedCount ?? 0,
+    })),
     coverage: {
       hubsWithoutZone: coverage?.hubsWithoutZone ?? 0,
       zonesWithoutMajor: coverage?.zonesWithoutMajor ?? 0,
+      hubsWithoutParent: coverage?.hubsWithoutParent ?? 0,
     },
   };
 }

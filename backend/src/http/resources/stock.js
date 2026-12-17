@@ -29,6 +29,78 @@ export function toStockLevelResource(level) {
   };
 }
 
+export function toStockMovementResource(movement) {
+  return {
+    id: String(movement._id),
+    type: movement.type,
+    direction: movement.direction ?? null,
+    quantity: movement.quantity,
+    reason: movement.reason ?? null,
+    productId: String(movement.productId),
+    sku: movement.sku ?? null,
+    productName: movement.productName ?? null,
+    batchId: String(movement.batchId),
+    lotCode: movement.lotCode ?? null,
+    serialCode: movement.serialCode ?? null,
+    storageAreaId: String(movement.storageAreaId),
+    storageAreaName: movement.storageAreaName ?? null,
+    refType: movement.refType ?? null,
+    refId: movement.refId ? String(movement.refId) : null,
+    occurredAt: isoOrNull(movement.occurredAt),
+    createdAt: isoOrNull(movement.createdAt),
+  };
+}
+
+// I1: the network stock overview. Ids are strings and every total is the
+// server's own fold; the client never adds stock up from stored counters.
+export function toNetworkStockOverviewResource(overview, mode) {
+  const hubSummary = (hub) => ({
+    id: String(hub.id),
+    name: hub.name,
+    role: hub.role,
+    zoneId: hub.zoneId ? String(hub.zoneId) : null,
+    zoneName: hub.zoneName ?? null,
+    onHand: hub.onHand,
+    available: hub.available,
+    lowStockCount: hub.lowStockCount,
+    stockLines: hub.stockLines,
+    inTransitUnits: hub.inTransitUnits,
+  });
+
+  return {
+    mode,
+    asOf: isoOrNull(overview.asOf),
+    totals: { ...overview.totals },
+    zones: (overview.zones ?? []).map((zone) => ({
+      id: String(zone.id),
+      name: zone.name,
+      hubs: (zone.hubs ?? []).map(hubSummary),
+      totals: { ...zone.totals },
+    })),
+    unassigned: (overview.unassigned ?? []).map(hubSummary),
+    products: (overview.products ?? []).map((product) => ({
+      id: String(product.id),
+      sku: product.sku ?? null,
+      name: product.name ?? null,
+      unit: product.unit ?? null,
+      reorderPointUnits: product.reorderPointUnits ?? null,
+      totalOnHand: product.totalOnHand,
+      totalAvailable: product.totalAvailable,
+      hubs: (product.hubs ?? []).map((cell) => ({
+        hubId: String(cell.hubId),
+        onHand: cell.onHand,
+        reserved: cell.reserved,
+        allocated: cell.allocated,
+        available: cell.available,
+        stocked: Boolean(cell.stocked),
+        low: Boolean(cell.low),
+        reorderPointUnits: cell.reorderPointUnits ?? null,
+        inTransitUnits: cell.inTransitUnits ?? 0,
+      })),
+    })),
+  };
+}
+
 export function toBatchResource(batch) {
   return {
     id: String(batch._id),

@@ -18,6 +18,7 @@ export function toProductResource(product) {
     defaultZoneId: idOrNull(product.defaultZoneId),
     shelfLifeDays: product.shelfLifeDays ?? null,
     shelfLifeBufferRatio: product.shelfLifeBufferRatio,
+    reorderPointUnits: product.reorderPointUnits ?? null,
     serialised: Boolean(product.serialised),
     status: product.status,
     createdAt: isoOrNull(product.createdAt),
